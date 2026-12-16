@@ -1,1 +1,63 @@
-# DAYFLOW-APP
+# DAYFLOW
+
+Offline daily planner for one person. Requires Python 3.10+ with SQLite and a current Chrome, Edge or Firefox. No pip install, internet connection or account required.
+
+## Run locally
+
+Extract the ZIP first or clone the repository. Open a terminal in the project folder.
+
+- Ubuntu: run `sh start.sh` or `python3 app.py`.
+- Windows: double-click `start.bat` or run `py -3 app.py`. Install Python with its launcher if neither py nor python is available.
+- Visit **http://127.0.0.1:8765/** in your browser. Keep the terminal running. Use Ctrl+C to stop. Repeat after restarting your computer.
+
+Opening index.html directly launches a temporary demo with fictional data. GitHub Pages can serve that demo from main at / (root) if available on your plan. Pages sites can be public even with private repositories. Never put private files in the published tree. Only the Python server provides persistence.
+
+## Daily use
+
+1. In Settings, enter your preferred name and select working days. Sunday through Thursday is the default. The moon button switches themes.
+2. Press Enter in quick add. Click a title or its options to edit, reorder within the group, schedule, or delete. Valid edits save after 600 ms. Done saves immediately. Name and review notes save on leaving the field. Wait for saves before closing the tab.
+3. Toggle the checkbox to finish a task. Expand Completed to reopen. Finishing early moves a task to today. Reopening an older completion creates a new plan for today while preserving the old completion.
+4. Plan Tomorrow opens the next working day. Use the same action in task details to move one task. Use the date field for other days. Press / to search across dates, including description, notes and category. Use the priority dropdown to narrow results.
+5. End of Day opens History at today. Pick any date in the calendar to review its plan, completed items, creations, incoming and outgoing tasks. Click a historical title to access the current task if it still exists. Historical event titles are snapshots. Deleting a task retains historical activity. No daily closing step is necessary.
+
+The browser checks its local date on startup, focus, visibility changes and every 30 seconds. On a configured working day each unfinished overdue task advances in place once per missed working day, including today. Each move records outgoing and incoming events. Friday and Saturday are skipped by default. A task from Thursday therefore rolls once on Sunday and twice by Monday. No automatic changes occur on days off. Missed holidays follow the configured weekday rules. There is no holiday calendar. Current weekday settings apply to missed days.
+
+Daily completion is completed tasks divided by the day's plan. Moving a task out of today's or a future plan removes it from that denominator. Later rollovers leave previous dates intact.
+
+## Storage and recovery
+
+SQLite stores one versioned workspace document with a revision check. The database lives at ~/.dayflow/dayflow.sqlite on Ubuntu or %USERPROFILE%\.dayflow\dayflow.sqlite on Windows. The backups folder is alongside it. Files are private to the local profile subject to OS permissions. They are **unencrypted**. Use disk encryption and a trusted computer. Other local processes may access the loopback service. Do not expose the port or use a reverse proxy.
+
+- Settings → Create backup makes a timestamped SQLite copy. Copy backups to a safe private device periodically. To restore, return a trusted backup under its original filename to the backups folder, then choose its Restore button and confirm.
+- Export JSON saves a portable file in your browser's download location. Import JSON validates the schema and replaces the workspace after confirmation. Import and restore both save a recovery copy first. Neither merges data. Keep exports out of the project.
+- If the database cannot open, stop the server, preserve the entire .dayflow directory separately, then copy a known good SQLite backup as dayflow.sqlite into a new .dayflow directory and restart. Never delete the old directory during recovery.
+
+Use one tab for editing. A stale revision is rejected until reload. Each save validates the whole workspace. Designed for small workspaces up to 16 MiB and about 120,000 events. Export before reaching these limits. Backups are retained until manually removed.
+
+## Git and private GitLab
+
+Existing clones already have Git history. For an extracted source archive only:
+
+```sh
+git init -b main
+git add .gitignore README.md CHANGELOG.md app.py database.py static tests index.html start.sh start.bat
+git diff --cached --stat
+git commit -m "Initialize DAYFLOW"
+```
+
+Create an empty **private** GitLab project without a README. Replace YOUR_NAMESPACE below. Review tracked files before the first push. The separate remote keeps an existing GitHub origin intact.
+
+```sh
+git remote add gitlab https://gitlab.com/YOUR_NAMESPACE/dayflow.git
+git ls-files
+git push -u gitlab main
+```
+
+For updates, back up first, stop the server, run `git pull --ff-only gitlab main` (or `git pull --ff-only origin main` for GitHub), then restart. To publish your own updates review `git status`, stage specific source files, commit and run `git push gitlab main`. Git is optional for daily use.
+
+## Verification
+
+- `python3 -m unittest discover -s tests -v` tests storage and HTTP protections. Browser integration runs when Python Playwright and Chromium are installed. Otherwise it skips when Playwright is absent.
+- `node tests/test_model.js` uses Node 22+ for deterministic calendar and task tests. Neither Node nor Playwright is needed to run DAYFLOW.
+
+Potential improvements include holiday exceptions, encrypted exports, and incremental storage for larger archives.

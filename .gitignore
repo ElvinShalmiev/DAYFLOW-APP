@@ -1,0 +1,15 @@
+*
+!/.gitignore
+!/*.md
+!/app.py
+!/database.py
+!/start.sh
+!/start.bat
+!/index.html
+!/static/
+!/static/*.js
+!/static/*.css
+!/static/*.html
+!/tests/
+!/tests/test*.py
+!/tests/test*.js
