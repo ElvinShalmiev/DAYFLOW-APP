@@ -1,0 +1,519 @@
+"use strict";
+const $ = (s) => document.querySelector(s),
+  article = $("article"),
+  modal = $("dialog");
+const local = location.hostname === "127.0.0.1" && location.pathname === "/";
+const paths = {
+  Today:
+    "M19 12a7 7 0 1 1-14 0 7 7 0 1 1 14 0M12 2v1m0 18v1M2 12h1m18 0h1M5 5l-1-1m16 16-1-1M5 19l-1 1M19 5l1-1",
+  Tomorrow:
+    "M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M7 3v4m10-4v4M3 10h18m-12 5h6m-3-3 3 3-3 3",
+  Carryover: "M4 19v-5a6 6 0 0 1 6-6h10m-5-5 5 5-5 5",
+  History: "M3 10a9 9 0 1 1 1 7M3 4v6h6m3-3v6l4 2",
+  Settings:
+    "M3 7h5m5 0h8M3 17h10m5 0h3M13 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0m5 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0",
+  moon: "M21 14A9 9 0 0 1 10 3a9 9 0 1 0 11 11",
+  search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
+  plus: "M5 12h14m-7-7v14",
+  check: "M4 12l5 5L20 6",
+  down: "M6 9l6 6 6-6",
+  list: "M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1",
+  lock: "M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3",
+  flag: "M5 21V4q4-3 8 0t7 0v10q-3 3-7 0t-8 0",
+  sunset: "M2 17h20M6 21h12M6 14a6 6 0 0 1 12 0M12 2v3M3 6l2 2m16-2-2 2",
+  arrow: "M5 12h14m-6-6 6 6-6 6",
+  filter: "M3 6h18M6 12h12M9 18h6",
+};
+const icon = (k) =>
+  `<svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[k]}"/></svg>`;
+const esc = (s) =>
+  String(s)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+const fmt = (
+  s,
+  opts = { weekday: "long", month: "long", day: "numeric", year: "numeric" },
+) => date(s).toLocaleDateString("en-US", opts);
+const today = () => iso(new Date());
+let db,
+  rev,
+  backups = [],
+  day = today(),
+  selected = day,
+  page = "Today",
+  filter = "",
+  expanded = false,
+  timer,
+  busy = false;
+const tomorrow = () => nextDay(db, day);
+const pages = ["Today", "Tomorrow", "Carryover", "History", "Settings"];
+const priorities = ["Normal", "High", "Low"];
+function notice(message) {
+  clearTimeout(timer);
+  $("output").textContent = message;
+  timer = setTimeout(() => ($("output").textContent = ""), 5000);
+}
+function demo() {
+  const data = {
+    version: 1,
+    tasks: [],
+    events: [],
+    notes: {},
+    days: [0, 1, 2, 3, 4],
+    name: "",
+    dark: false,
+  };
+  const prev = shift(day, -1);
+  [
+    "Review the quarterly roadmap",
+    "Send feedback on the new homepage",
+    "Prepare slides for team sync",
+    "Follow up with the design team",
+    "Outline next week’s priorities",
+    "Review meeting notes",
+    "Organize project files",
+    "Reply to client emails",
+  ].forEach((title, i) => {
+    const t = create(data, title, i < 2 ? prev : day);
+    t.category = [
+      "Planning",
+      "Design",
+      "Meeting",
+      "Design",
+      "Planning",
+      "",
+      "",
+      "",
+    ][i];
+    t.priority = priorities[[1, 0, 1, 0, 2, 0, 0, 0][i]];
+    if (i < 2) {
+      eventFor(data, t, "forwarded", prev);
+      t.scheduled = day;
+      t.carried = true;
+      t.count = 1;
+      eventFor(data, t, "carried", day);
+    }
+    if (i >= 5) toggle(data, t, day);
+  });
+  return data;
+}
+async function api(op, data) {
+  const r = await fetch("/api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ op, rev, data }),
+  });
+  if (!r.ok)
+    throw Error(
+      r.status === 409
+        ? "Another tab saved changes. Reload before editing."
+        : r.status === 400
+          ? "Invalid data. Check the file or fields."
+          : "Storage unavailable or size limit reached.",
+    );
+  const result = await r.json();
+  ({ rev, backups } = result);
+  return result.data;
+}
+async function update(action, op = "save", payload) {
+  while (busy) await new Promise((resolve) => setTimeout(resolve, 30));
+  busy = true;
+  const before = structuredClone(db);
+  const focused = document.activeElement;
+  const field = ["name", "note"].includes(focused.id) ? focused.id : null;
+  try {
+    if (action) action();
+    if (day !== today()) day = today();
+    rollover(db, day);
+    if (local) {
+      const saved = await api(op, op === "save" ? db : payload);
+      if (op !== "save") db = saved;
+      if (rollover(db, day)) db = await api("save", db);
+    }
+    return true;
+  } catch (e) {
+    db = before;
+    alert("Not saved. " + e.message);
+    return false;
+  } finally {
+    busy = false;
+    if (!field || !focused.isConnected || op !== "save") render();
+  }
+}
+function checkDay() {
+  if (!db || busy || today() === day) return;
+  day = today();
+  selected = day;
+  update();
+}
+function navigate(p) {
+  page = p;
+  filter = "";
+  $("#search").value = "";
+  expanded = false;
+  render();
+}
+function landscape() {
+  let trees = "";
+  for (let i = 0; i < 92; i++) {
+    const x = 490 + i * 5.7,
+      y = 173 - 0.00027 * (x - 480) ** 2,
+      h = ((8 + ((i * 37) % 23)) * (x - 400)) / 380;
+    trees += `<path transform="translate(${x} ${y}) scale(${h / 50})" d="M0 -50l-7 18h3l-6 13h5L-13 0h26L5-19h5L4-32h3Z"/>`;
+  }
+  return `<svg class="scene" aria-hidden="true" viewBox="0 0 1000 170" preserveAspectRatio="none">
+ <defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#b3d7ff"/><stop offset=".7" stop-color="#ffebcf"/></linearGradient>
+ <linearGradient id="fade"><stop offset=".31" stop-color="currentColor"/><stop offset=".75" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
+ <path fill="url(#sky)" d="M0 0h1000v170H0z"/><circle cx="785" cy="75" r="35" fill="#fff9df"/>
+ <path fill="#abbfea" d="M250 140L520 75l60 15 70-26 45 16 20-4 80 34 90-56 50 19 65-32v129H250"/>
+ <path fill="#819fdb" d="M330 144L550 86l60 18 47-11 78 22 43-9 34 4 87-36 30 5 71-30v121H330"/>
+ <path fill="#537cc4" d="M440 170l160-59 60 9 48 14 93-16 70-23 52 2 77-32v105"/>
+ <g fill="#2c5498"><path d="M480 175Q750 173 1000 99v80H480"/>${trees}</g>
+ <path fill="none" stroke="#345185" stroke-width="1.7" d="M660 42q6 0 10 5 2-5 9-6m20 16q5 0 8 4 3-4 8-4m-4-30q4 0 7 4 2-4 7-5"/>
+ <path fill="url(#fade)" d="M0 0h1000v170H0z"/></svg>`;
+}
+const scene = landscape();
+function render() {
+  if (!local) document.title = "DAYFLOW · Preview only";
+  if (!db) return;
+  document.body.classList.toggle("dark", db.dark);
+  $("#theme").innerHTML = icon(db.dark ? "Today" : "moon");
+  $("#crumb").innerHTML = icon(page) + page;
+  $("#finder").hidden = ["Settings", "History"].includes(page);
+  const active = db.tasks.filter((t) => !t.done);
+  const counts = [
+    active.filter((t) => t.scheduled === day).length,
+    active.filter((t) => t.scheduled === tomorrow()).length,
+    active.filter((t) => t.carried && t.scheduled <= day).length,
+  ];
+  $("nav").innerHTML = pages
+    .map(
+      (p, i) =>
+        `<button data-page="${p}" class="${p === page ? "active" : ""}">${icon(p)}${p}<small>${counts[i] || ""}</small></button>`,
+    )
+    .join("");
+  $("footer").innerHTML =
+    icon("lock") + (local ? "Stored locally" : "Preview · session only");
+  if (page === "Settings") return settings();
+  if (page === "History") return historyView();
+  const isNext = page === "Tomorrow",
+    target = isNext ? tomorrow() : day;
+  const tasks = db.tasks.filter((t) =>
+    page === "Carryover"
+      ? t.carried && t.scheduled <= day
+      : t.scheduled === target,
+  );
+  const done = tasks.filter((t) => t.done).length,
+    total = tasks.length,
+    percent = total ? Math.round((done * 100) / total) : 0;
+  const h = new Date().getHours(),
+    greeting =
+      "Good " +
+      (h < 12 ? "morning" : h < 18 ? "afternoon" : "evening") +
+      (db.name ? ", " + esc(db.name) : "");
+  const draft = $("#quick")?.value || "";
+  article.innerHTML = `<section class="heading"><div><span>${fmt(target)}</span><h1>${page === "Today" ? greeting : page}</h1></div>
+ <div class="actions">${page === "Today" ? `<button id="end">${icon("sunset")}End of Day</button>` : ""}
+ ${!isNext ? `<button class="primary" data-page="Tomorrow">${icon("Tomorrow")}Plan Tomorrow</button>` : ""}</div></section>
+ <section class="banner">${scene}<div><div class="progress"><b>Daily progress</b><b>${percent}%</b></div><progress aria-label="Daily progress" max="100" value="${percent}"></progress>
+ <div class="stats"><span><b>${total}</b> Total tasks</span><span><b>${done}</b> Completed</span><span><b>${total - done}</b> Pending</span></div></div></section>
+ ${page === "Carryover" ? "" : `<form id="add">${icon("plus")}<input id="quick" maxlength="240" required aria-label="Quick Add Task" placeholder="Add a task for ${isNext ? "tomorrow" : "today"}…" value="${esc(draft)}"><button class="primary">Add task ${icon("arrow")}</button></form>`}
+ <div class="bar"><h2>${page === "Today" ? "My tasks" : isNext ? "Next working day" : "Carried tasks"}</h2><label>${icon("filter")}<select id="filter" aria-label="Filter priority"><option value="">All priorities</option>${options(filter)}</select></label></div><div id="rows"></div>`;
+  if ($("#end"))
+    $("#end").onclick = () => {
+      selected = day;
+      navigate("History");
+    };
+  if ($("#add"))
+    $("#add").onsubmit = async (e) => {
+      e.preventDefault();
+      const input = $("#quick"),
+        value = input.value;
+      if (!value.trim()) return;
+      if (await update(() => create(db, value, day, target))) {
+        if ($("#quick")?.value === value) $("#quick").value = "";
+        $("#quick")?.focus();
+      }
+    };
+  $("#filter").onchange = (e) => {
+    filter = e.target.value;
+    rows(tasks);
+  };
+  rows(tasks);
+}
+function options(value) {
+  return priorities
+    .map((p) => `<option ${value === p ? "selected" : ""}>${p}</option>`)
+    .join("");
+}
+
+function rows(tasks) {
+  const q = $("#search").value.toLowerCase();
+  const visible = (q ? db.tasks : tasks).filter(
+    (t) =>
+      (!filter || t.priority === filter) &&
+      [t.title, t.category, t.description, t.notes]
+        .join(" ")
+        .toLowerCase()
+        .includes(q),
+  );
+  const group = (label, key, list, collapse = false) => {
+    if (!list.length) return "";
+    const open = expanded || !!q;
+    return `<section><button class="group ${key}" ${collapse ? `id="expand" aria-expanded="${open}"` : "disabled"}>${icon(key)}${label}<small>${list.length}</small>${collapse ? icon("down") : ""}</button>
+ ${
+   collapse && !open
+     ? ""
+     : list
+         .map(
+           (
+             t,
+             i,
+           ) => `<div class="row" data-id="${t.id}" data-before="${list[i - 1]?.id || ""}" data-after="${list[i + 1]?.id || ""}">
+ <input type="checkbox" aria-label="Toggle ${esc(t.title)}" ${t.done ? "checked" : ""}>
+ <button class="title">${esc(t.title)}${q ? "<small>" + t.scheduled + "</small>" : ""}${t.carried ? `<small>From ${fmt(t.original, { month: "short", day: "numeric" })} · carried ${t.count}×</small>` : ""}</button>
+ ${t.category ? `<span class="tag">${esc(t.category)}</span>` : ""}
+ <span title="${t.priority} priority" class="${t.priority}">${icon("flag")}</span>
+ <button aria-label="Task options" title="Edit or reorder">···</button></div>`,
+         )
+         .join("")
+ }</section>`;
+  };
+  $("#rows").innerHTML =
+    (q
+      ? group("Search results", "search", visible)
+      : group(
+          "Carryover",
+          "Carryover",
+          visible.filter((t) => !t.done && t.carried),
+        ) +
+        group(
+          page === "Today" ? "Today" : "Scheduled",
+          "list",
+          visible.filter((t) => !t.done && !t.carried),
+        ) +
+        group(
+          "Completed",
+          "check",
+          visible.filter((t) => t.done),
+          true,
+        )) ||
+    `<p>${q || filter ? "No matching tasks." : page === "Carryover" ? "Nothing carried over." : "No tasks yet. Add one above to get started."}</p>`;
+  if ($("#expand"))
+    $("#expand").onclick = () => {
+      expanded = !expanded;
+      rows(tasks);
+    };
+  document.querySelectorAll(".row").forEach((row) => {
+    const t = db.tasks.find((t) => t.id === row.dataset.id);
+    row.querySelector("input").onchange = () =>
+      update(() => toggle(db, t, day));
+    row
+      .querySelectorAll("button")
+      .forEach((b) => (b.onclick = () => edit(t, row.dataset)));
+  });
+}
+function edit(t, neighbors) {
+  modal.innerHTML = `<form><div class="bar"><h2>Task details</h2><button type="button" id="close" aria-label="Close">×</button></div>
+ <label>Title<input name="title" maxlength="240" required value="${esc(t.title)}"></label>
+ <label>Description<textarea name="description" maxlength="10000">${esc(t.description)}</textarea></label>
+ <label>Notes<textarea name="notes" maxlength="10000">${esc(t.notes)}</textarea></label>
+ <div class="actions"><label>Priority<select name="priority">${options(t.priority)}</select></label>
+ <label>Category<input name="category" maxlength="60" value="${esc(t.category)}"></label></div>
+ <label>Scheduled date<input name="scheduled" type="date" required value="${t.scheduled}" max="9999-12-31" ${t.done ? "readonly" : ""}></label>
+ <div class="actions">${t.done ? "" : `<button type="button" id="plan">Plan Tomorrow</button>`}
+ <button type="button" id="up" ${neighbors.before ? "" : "disabled"}>↑ Up</button><button type="button" id="down" ${neighbors.after ? "" : "disabled"}>↓ Down</button></div>
+ <p>Created ${t.created} · Originally scheduled ${t.original} · Carried ${t.count}× ${t.done ? "· Completed " + t.done : ""}</p>
+ <div class="bar"><button type="button" id="delete">Delete</button><button class="primary">Done</button></div></form>`;
+  const form = $("dialog form");
+  let pending;
+  async function save() {
+    while (busy) await new Promise((resolve) => setTimeout(resolve, 30));
+    clearTimeout(pending);
+    const { scheduled, ...fields } = Object.fromEntries(new FormData(form));
+    if (!form.checkValidity() || !fields.title.trim()) return false;
+    fields.title = fields.title.trim();
+    t = db.tasks.find((x) => x.id === t.id);
+    if (
+      t.scheduled === scheduled &&
+      Object.keys(fields).every((k) => fields[k] === t[k])
+    )
+      return true;
+    return update(() => {
+      Object.assign(t, fields);
+      move(db, t, scheduled, day);
+    });
+  }
+  form.oninput = () => {
+    clearTimeout(pending);
+    pending = setTimeout(save, 600);
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (await save()) modal.close();
+  };
+  function closeEditor() {
+    if (!form.checkValidity() || !form.elements.title.value.trim()) {
+      if (confirm("Discard invalid edits?")) {
+        clearTimeout(pending);
+        modal.close();
+      }
+    } else form.requestSubmit();
+  }
+  $("#close").onclick = closeEditor;
+  modal.oncancel = (e) => {
+    e.preventDefault();
+    closeEditor();
+  };
+  if ($("#plan"))
+    $("#plan").onclick = () => {
+      form.elements.scheduled.value = tomorrow();
+      form.requestSubmit();
+    };
+  for (const [id, key] of [
+    ["up", "before"],
+    ["down", "after"],
+  ]) {
+    $("#" + id).onclick = async () => {
+      if (!(await save())) return;
+      await update(() => {
+        const a = db.tasks,
+          i = a.findIndex((x) => x.id === t.id),
+          j = a.findIndex((x) => x.id === neighbors[key]);
+        if (i >= 0 && j >= 0) [a[i], a[j]] = [a[j], a[i]];
+      });
+      modal.close();
+    };
+  }
+  $("#delete").onclick = async () => {
+    if (confirm("Delete this task? Historical activity will remain.")) {
+      clearTimeout(pending);
+      if (
+        await update(() =>
+          removeTask(
+            db,
+            db.tasks.find((x) => x.id === t.id),
+            day,
+          ),
+        )
+      )
+        modal.close();
+    }
+  };
+  modal.showModal();
+}
+function historyView() {
+  const s = summary(db, selected),
+    n = s.planned.size,
+    c = s.completed.size;
+  const list = (title, m) =>
+    `<h3>${title} · ${m.size}</h3>${[...m].map(([id, v]) => `<button class="historic" data-task="${id}">${esc(v)}</button>`).join("")}`;
+  article.innerHTML = `<section class="heading"><div><span>${fmt(selected)}</span><h1>Daily review</h1></div><button class="primary" data-page="Tomorrow">Plan Tomorrow</button></section>
+ <label>Choose a day <input type="date" id="calendar" value="${selected}" max="9999-12-31"></label>
+ <h2>${c} of ${n} completed · ${n ? Math.round((100 * c) / n) : 0}%</h2>
+ ${list("Completed", s.completed)}${list("Scheduled", s.planned)}${list("Created", s.created)}${list("Carried in", s.carried)}${list("Carried forward", s.forwarded)}
+ <label>End-of-day notes<textarea id="note" maxlength="10000">${esc(db.notes[selected] || "")}</textarea></label>`;
+  $("#calendar").onchange = (e) => {
+    if (e.target.value && e.target.validity.valid) {
+      selected = e.target.value;
+      render();
+    }
+  };
+  const noteDay = selected;
+  $("#note").onchange = (e) =>
+    update(() => (db.notes[noteDay] = e.target.value));
+  document.querySelectorAll(".historic").forEach((b) => {
+    const t = db.tasks.find((t) => t.id === b.dataset.task);
+    b.disabled = !t;
+    b.onclick = () => edit(t, {});
+  });
+}
+function settings() {
+  article.innerHTML = `<h1>Settings</h1><label>Your name<input id="name" maxlength="60" value="${esc(db.name)}"></label>
+ <h3>Working days</h3><div class="actions">${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d, i) => `<label><input type="checkbox" value="${i}" ${db.days.includes(i) ? "checked" : ""}> ${d}</label>`).join("")}</div>
+ <p>Next working day · ${fmt(tomorrow())}</p>
+ <h3>Appearance</h3><button id="mode">${db.dark ? "Light" : "Dark"} mode</button>
+ <h3>Data and backups</h3>${
+   local
+     ? `<div class="actions"><button id="export">Export JSON</button><button id="import">Import JSON</button><input type="file" hidden id="file" accept=".json"><button id="backup">Create backup</button></div>
+ <p>Stored in ~/.dayflow/backups</p>${backups.map((name) => `<button class="restore" data-file="${esc(name)}">Restore ${esc(name)}</button>`).join("")}`
+     : "<p>Preview only. Changes reset on refresh. Run the Python app for private storage and backups.</p>"
+ }`;
+  $("#name").onchange = (e) => update(() => (db.name = e.target.value.trim()));
+  $("#mode").onclick = () => $("#theme").click();
+  article.querySelectorAll("[type=checkbox]").forEach(
+    (b) =>
+      (b.onchange = () => {
+        const days = [...article.querySelectorAll(":checked")].map(
+          (b) => +b.value,
+        );
+        if (!days.length) {
+          b.checked = true;
+          notice("Keep at least one working day");
+          return;
+        }
+        update(() => (db.days = days));
+      }),
+  );
+  if (!local) return;
+  $("#backup").onclick = () => update(null, "backup");
+  $("#export").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(
+      new Blob([JSON.stringify(db)], { type: "application/json" }),
+    );
+    a.download = "dayflow-" + day + ".json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
+  const replace = (op, data) =>
+    confirm(
+      "Replace all current data? A safety backup will be created first.",
+    ) && update(null, op, data);
+  $("#import").onclick = () => $("#file").click();
+  $("#file").onchange = async (e) => {
+    try {
+      const f = e.target.files[0];
+      if (f.size > 16777216) throw Error();
+      replace("import", JSON.parse(await f.text()));
+    } catch {
+      alert("Invalid or oversized JSON file");
+    }
+  };
+  article
+    .querySelectorAll(".restore")
+    .forEach((b) => (b.onclick = () => replace("restore", b.dataset.file)));
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-page]");
+  if (db && b) navigate(b.dataset.page);
+});
+$("#finder").insertAdjacentHTML("afterbegin", icon("search"));
+$("#theme").onclick = () => db && update(() => (db.dark = !db.dark));
+$("#search").oninput = () => render();
+document.onkeydown = (e) => {
+  if (
+    e.key === "/" &&
+    !modal.open &&
+    !$("#finder").hidden &&
+    !e.target.matches("input,textarea,select")
+  ) {
+    e.preventDefault();
+    $("#search").focus();
+  }
+};
+window.addEventListener("focus", checkDay);
+document.addEventListener("visibilitychange", checkDay);
+setInterval(checkDay, 30000);
+(async () => {
+  try {
+    db = local ? await api("load") : demo();
+    if (rollover(db, day) && local) db = await api("save", db);
+    render();
+  } catch (e) {
+    db = null;
+    article.textContent = "Unable to open DAYFLOW. " + e.message;
+  }
+})();

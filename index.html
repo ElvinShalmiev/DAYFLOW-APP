@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>DAYFLOW</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="model.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <aside>
+      <strong
+        ><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="10" fill="#4466ed" />
+          <path
+            d="M5 18h22M8 22h16M12 26h8M9 15a7 7 0 0 1 14 0"
+            stroke="white"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            fill="none"
+          /></svg
+        >DAYFLOW</strong
+      >
+      <nav></nav>
+      <footer></footer>
+    </aside>
+    <main>
+      <header>
+        <b id="crumb"></b>
+        <div class="tools">
+          <label id="finder"
+            ><input
+              id="search"
+              type="search"
+              placeholder="Search tasks"
+              aria-label="Search tasks"
+            /><kbd>/</kbd></label
+          ><button
+            id="theme"
+            title="Toggle theme"
+            aria-label="Toggle theme"
+          ></button>
+        </div>
+      </header>
+      <article></article>
+    </main>
+    <dialog></dialog>
+    <output role="status"></output>
+  </body>
+</html>
