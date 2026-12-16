@@ -10,7 +10,7 @@ Extract the ZIP first or clone the repository. Open a terminal in the project fo
 - Windows: double-click `start.bat` or run `py -3 app.py`. Install Python with its launcher if neither py nor python is available.
 - Visit **http://127.0.0.1:8765/** in your browser. Keep the terminal running. Use Ctrl+C to stop. Repeat after restarting your computer.
 
-Opening index.html directly launches a temporary demo with fictional data. GitHub Pages can serve that demo from gh-pages at / (root) if available on your plan. Pages sites can be public even with private repositories. Never put private files in the published tree. Only the Python server provides persistence.
+GitHub Pages starts empty and saves tasks and history in IndexedDB in this browser profile. No task data is sent to GitHub. Other sites on the same origin can access browser storage. Clearing site data or closing a private browsing session can erase it. Use Settings → Export JSON for a backup you can import into the Python app. For sensitive tasks use the offline Python app.
 
 ## Daily use
 
