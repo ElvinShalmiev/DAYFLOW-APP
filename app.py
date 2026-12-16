@@ -7,6 +7,7 @@ from database import Store, Conflict, LIMIT
 
 STATIC = Path(__file__).resolve().parent / "static"
 FILES = {"/": ("index.html","text/html"), "/style.css": ("style.css","text/css"),
+         "/background.js": ("background.js", "text/javascript"),
          "/app.js": ("app.js","text/javascript"), "/model.js": ("model.js","text/javascript")}
 
 

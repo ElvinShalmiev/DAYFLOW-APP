@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+
+- Added the Gnomon WebGL2 background, translucent panels, calendar shortcuts and appearance preferences.
+- Added quick-add priority and date controls. Workspace schema unchanged.
+
 ## 1.0.0
 
 - Local dashboard, editable tasks, keyboard quick add, search and themes.

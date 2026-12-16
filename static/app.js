@@ -150,36 +150,105 @@ function checkDay() {
 }
 function navigate(p) {
   page = p;
+  if (
+    !document.body.classList.contains("reduced") &&
+    !matchMedia("(prefers-reduced-motion: reduce)").matches
+  )
+    article.animate(
+      [
+        { opacity: 0.4, transform: "translateY(4px)" },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 220 },
+    );
   filter = "";
   $("#search").value = "";
   expanded = false;
   render();
 }
-function landscape() {
-  let trees = "";
-  for (let i = 0; i < 92; i++) {
-    const x = 490 + i * 5.7,
-      y = 173 - 0.00027 * (x - 480) ** 2,
-      h = ((8 + ((i * 37) % 23)) * (x - 400)) / 380;
-    trees += `<path transform="translate(${x} ${y}) scale(${h / 50})" d="M0 -50l-7 18h3l-6 13h5L-13 0h26L5-19h5L4-32h3Z"/>`;
+
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+const prefs = {
+  theme: "",
+  motion: "Animated",
+  glass: "Balanced",
+  layout: "Comfortable",
+};
+try {
+  const saved = JSON.parse(localStorage.getItem("dayflow.appearance"));
+  for (const key of Object.keys(prefs))
+    if (typeof saved?.[key] === "string") prefs[key] = saved[key];
+} catch {}
+function appearance() {
+  const dark =
+    prefs.theme === "System"
+      ? systemDark.matches
+      : prefs.theme
+        ? prefs.theme === "Dark"
+        : db.dark;
+  for (const [name, value] of Object.entries({
+    dark,
+    compact: prefs.layout === "Compact",
+    solid: prefs.glass === "High contrast",
+    clear: prefs.glass === "Clear",
+    still: prefs.motion === "Static",
+    reduced: prefs.motion === "Reduced",
+  })) {
+    document.body.classList.toggle(name, value);
   }
-  return `<svg class="scene" aria-hidden="true" viewBox="0 0 1000 170" preserveAspectRatio="none">
- <defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#b3d7ff"/><stop offset=".7" stop-color="#ffebcf"/></linearGradient>
- <linearGradient id="fade"><stop offset=".31" stop-color="currentColor"/><stop offset=".75" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>
- <path fill="url(#sky)" d="M0 0h1000v170H0z"/><circle cx="785" cy="75" r="35" fill="#fff9df"/>
- <path fill="#abbfea" d="M250 140L520 75l60 15 70-26 45 16 20-4 80 34 90-56 50 19 65-32v129H250"/>
- <path fill="#819fdb" d="M330 144L550 86l60 18 47-11 78 22 43-9 34 4 87-36 30 5 71-30v121H330"/>
- <path fill="#537cc4" d="M440 170l160-59 60 9 48 14 93-16 70-23 52 2 77-32v105"/>
- <g fill="#2c5498"><path d="M480 175Q750 173 1000 99v80H480"/>${trees}</g>
- <path fill="none" stroke="#345185" stroke-width="1.7" d="M660 42q6 0 10 5 2-5 9-6m20 16q5 0 8 4 3-4 8-4m-4-30q4 0 7 4 2-4 7-5"/>
- <path fill="url(#fade)" d="M0 0h1000v170H0z"/></svg>`;
+  $("#theme").innerHTML = icon(dark ? "Today" : "moon");
+  $("#sideTheme").innerHTML =
+    icon(dark ? "Today" : "moon") + (dark ? "Light mode" : "Dark mode");
+  window.dispatchEvent(new Event("appearance"));
 }
-const scene = landscape();
+function preference(key, value) {
+  prefs[key] = value;
+  try {
+    localStorage.setItem("dayflow.appearance", JSON.stringify(prefs));
+  } catch {
+    notice("Preferences available for this session only");
+  }
+  appearance();
+  if (page === "Settings") settings();
+}
+systemDark.onchange = () => db && appearance();
+let month = day.slice(0, 7) + "-01";
+function calendar() {
+  const first = date(month);
+  const offset = first.getDay();
+  const label = fmt(month, { month: "long", year: "numeric" });
+  const grid = $("#month");
+  grid.innerHTML = `<div><b>${label}</b><button aria-label="Previous month">‹</button><button aria-label="Next month">›</button></div>
+ <section>${[..."SMTWTFS"].map((d) => "<b>" + d + "</b>").join("")}${"<i></i>".repeat(offset)}
+ ${Array.from({ length: 31 }, (_, i) => shift(month, i))
+   .filter((d) => d.startsWith(month.slice(0, 7)))
+   .map(
+     (d, i) =>
+       `<button class="${d === day ? "now" : ""}" aria-label="${fmt(d)}" data-day="${d}">${i + 1}</button>`,
+   )
+   .join("")}</section>`;
+  grid.querySelectorAll("div button").forEach(
+    (b, i) =>
+      (b.onclick = () => {
+        first.setMonth(first.getMonth() + (i ? 1 : -1));
+        month = iso(first);
+        calendar();
+      }),
+  );
+  grid.querySelectorAll("[data-day]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        selected = b.dataset.day;
+        navigate("History");
+      }),
+  );
+}
+let previousProgress = 0;
 function render() {
   if (!local) document.title = "DAYFLOW · Preview only";
   if (!db) return;
-  document.body.classList.toggle("dark", db.dark);
-  $("#theme").innerHTML = icon(db.dark ? "Today" : "moon");
+  appearance();
+  calendar();
   $("#crumb").innerHTML = icon(page) + page;
   $("#finder").hidden = ["Settings", "History"].includes(page);
   const active = db.tasks.filter((t) => !t.done);
@@ -191,11 +260,12 @@ function render() {
   $("nav").innerHTML = pages
     .map(
       (p, i) =>
-        `<button data-page="${p}" class="${p === page ? "active" : ""}">${icon(p)}${p}<small>${counts[i] || ""}</small></button>`,
+        `<button aria-label="${p}" title="${p}" data-page="${p}" class="${p === page ? "active" : ""}">${icon(p)}<span>${p}</span><small>${counts[i] || ""}</small></button>`,
     )
     .join("");
   $("footer").innerHTML =
     icon("lock") + (local ? "Stored locally" : "Preview · session only");
+  article.classList.toggle("sheet", ["Settings", "History"].includes(page));
   if (page === "Settings") return settings();
   if (page === "History") return historyView();
   const isNext = page === "Tomorrow",
@@ -214,13 +284,36 @@ function render() {
       (h < 12 ? "morning" : h < 18 ? "afternoon" : "evening") +
       (db.name ? ", " + esc(db.name) : "");
   const draft = $("#quick")?.value || "";
-  article.innerHTML = `<section class="heading"><div><span>${fmt(target)}</span><h1>${page === "Today" ? greeting : page}</h1></div>
+  const schedule = $("#schedule");
+  const planned =
+    schedule?.dataset.target === target && schedule.value >= day
+      ? schedule.value
+      : target;
+  const when = isNext ? "tomorrow" : "today";
+  article.innerHTML = `<section class="heading"><div><span>${fmt(target)}</span><h1>${page === "Today" ? greeting + "." : page}</h1></div>
  <div class="actions">${page === "Today" ? `<button id="end">${icon("sunset")}End of Day</button>` : ""}
  ${!isNext ? `<button class="primary" data-page="Tomorrow">${icon("Tomorrow")}Plan Tomorrow</button>` : ""}</div></section>
- <section class="banner">${scene}<div><div class="progress"><b>Daily progress</b><b>${percent}%</b></div><progress aria-label="Daily progress" max="100" value="${percent}"></progress>
- <div class="stats"><span><b>${total}</b> Total tasks</span><span><b>${done}</b> Completed</span><span><b>${total - done}</b> Pending</span></div></div></section>
- ${page === "Carryover" ? "" : `<form id="add">${icon("plus")}<input id="quick" maxlength="240" required aria-label="Quick Add Task" placeholder="Add a task for ${isNext ? "tomorrow" : "today"}…" value="${esc(draft)}"><button class="primary">Add task ${icon("arrow")}</button></form>`}
- <div class="bar"><h2>${page === "Today" ? "My tasks" : isNext ? "Next working day" : "Carried tasks"}</h2><label>${icon("filter")}<select id="filter" aria-label="Filter priority"><option value="">All priorities</option>${options(filter)}</select></label></div><div id="rows"></div>`;
+ <section class="banner"><div class="stats">${[
+   [total, "Total tasks", "list"],
+   [done, "Completed", "check"],
+   [total - done, "Pending", "History"],
+ ]
+   .map(
+     ([n, label, key]) =>
+       `<div><i>${icon(key)}</i><b>${n}</b><span>${label}</span></div>`,
+   )
+   .join("")}</div>
+ <div class="meter"><div class="progress"><b>Daily progress</b><b>${percent}%</b></div><progress aria-label="Daily progress" max="100" value="${previousProgress}"></progress></div></section>
+  ${page === "Carryover" ? "" : `<form id="add">${icon("plus")}<input id="quick" maxlength="240" required aria-label="Quick Add Task" placeholder="${innerWidth < 600 ? `Add a task for ${when}…` : `What would you like to accomplish ${when}?`}" value="${esc(draft)}"><label class="pick" title="Priority">${icon("flag")}<select id="priority" aria-label="Task priority">${options($("#priority")?.value || "Normal")}</select></label><label class="pick" title="Schedule">${icon("Tomorrow")}<input type="date" min="${day}" max="9999-12-31" id="schedule" aria-label="Schedule date" data-target="${target}" value="${planned}"></label><button class="primary" aria-label="Add task"><span>Add task</span> ${icon("arrow")}</button></form>`}
+ <section class="tasks"><div class="bar"><h2>${page === "Today" ? "My tasks" : isNext ? "Next working day" : "Carried tasks"}</h2><label>${icon("filter")}<select id="filter" aria-label="Filter priority"><option value="">All priorities</option>${options(filter)}</select></label></div><div id="rows"></div></section>`;
+  const progress = $("progress");
+  progress.getBoundingClientRect();
+  progress.value = previousProgress = percent;
+  if ($("#schedule"))
+    $("#schedule").onchange = (e) => {
+      if (e.target.value && e.target.validity.valid)
+        notice("Scheduled for " + fmt(e.target.value));
+    };
   if ($("#end"))
     $("#end").onclick = () => {
       selected = day;
@@ -232,8 +325,17 @@ function render() {
       const input = $("#quick"),
         value = input.value;
       if (!value.trim()) return;
-      if (await update(() => create(db, value, day, target))) {
+      const scheduled = $("#schedule").value || target,
+        priority = $("#priority").value;
+      if (
+        await update(() => {
+          create(db, value, day, scheduled).priority = priority;
+        })
+      ) {
+        if (scheduled !== target) notice("Added to " + fmt(scheduled));
+        if ($("#schedule")) $("#schedule").value = target;
         if ($("#quick")?.value === value) $("#quick").value = "";
+        if ($("#priority")) $("#priority").value = "Normal";
         $("#quick")?.focus();
       }
     };
@@ -273,7 +375,7 @@ function rows(tasks) {
              i,
            ) => `<div class="row" data-id="${t.id}" data-before="${list[i - 1]?.id || ""}" data-after="${list[i + 1]?.id || ""}">
  <input type="checkbox" aria-label="Toggle ${esc(t.title)}" ${t.done ? "checked" : ""}>
- <button class="title">${esc(t.title)}${q ? "<small>" + t.scheduled + "</small>" : ""}${t.carried ? `<small>From ${fmt(t.original, { month: "short", day: "numeric" })} · carried ${t.count}×</small>` : ""}</button>
+ <button class="title">${esc(t.title)}${t.description ? `<small class="description">${esc(t.description)}</small>` : ""}${q ? "<small>" + t.scheduled + "</small>" : ""}${t.carried ? `<small>From ${fmt(t.original, { month: "short", day: "numeric" })} · carried ${t.count}×</small>` : ""}</button>
  ${t.category ? `<span class="tag">${esc(t.category)}</span>` : ""}
  <span title="${t.priority} priority" class="${t.priority}">${icon("flag")}</span>
  <button aria-label="Task options" title="Edit or reorder">···</button></div>`,
@@ -432,21 +534,35 @@ function historyView() {
 }
 function settings() {
   article.innerHTML = `<h1>Settings</h1><label>Your name<input id="name" maxlength="60" value="${esc(db.name)}"></label>
- <h3>Working days</h3><div class="actions">${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d, i) => `<label><input type="checkbox" value="${i}" ${db.days.includes(i) ? "checked" : ""}> ${d}</label>`).join("")}</div>
+ <h3>Working days and automatic rollover</h3><p>Unfinished tasks move forward on selected days.</p><div class="actions">${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d, i) => `<label><input type="checkbox" value="${i}" ${db.days.includes(i) ? "checked" : ""}> ${d}</label>`).join("")}</div>
  <p>Next working day · ${fmt(tomorrow())}</p>
- <h3>Appearance</h3><button id="mode">${db.dark ? "Light" : "Dark"} mode</button>
+ <h3>Appearance</h3><div class="preferences">${[
+   ["theme", "Theme", ["Light", "Dark", "System"]],
+   ["motion", "Background motion", ["Animated", "Static", "Reduced"]],
+   ["glass", "Glass opacity", ["Clear", "Balanced", "High contrast"]],
+   ["layout", "Layout", ["Comfortable", "Compact"]],
+ ]
+   .map(
+     ([key, label, values]) =>
+       `<label>${label}<select data-pref="${key}">${values.map((v) => `<option ${v === (prefs[key] || (db.dark ? "Dark" : "Light")) ? "selected" : ""}>${v}</option>`).join("")}</select></label>`,
+   )
+   .join("")}</div>
  <h3>Data and backups</h3>${
    local
      ? `<div class="actions"><button id="export">Export JSON</button><button id="import">Import JSON</button><input type="file" hidden id="file" accept=".json"><button id="backup">Create backup</button></div>
  <p>Stored in ~/.dayflow/backups</p>${backups.map((name) => `<button class="restore" data-file="${esc(name)}">Restore ${esc(name)}</button>`).join("")}`
-     : "<p>Preview only. Changes reset on refresh. Run the Python app for private storage and backups.</p>"
+     : "<p>Preview only. Tasks reset on refresh. Run the Python app for private storage and backups.</p>"
  }`;
   $("#name").onchange = (e) => update(() => (db.name = e.target.value.trim()));
-  $("#mode").onclick = () => $("#theme").click();
+  article
+    .querySelectorAll("[data-pref]")
+    .forEach(
+      (el) => (el.onchange = () => preference(el.dataset.pref, el.value)),
+    );
   article.querySelectorAll("[type=checkbox]").forEach(
     (b) =>
       (b.onchange = () => {
-        const days = [...article.querySelectorAll(":checked")].map(
+        const days = [...article.querySelectorAll("input:checked")].map(
           (b) => +b.value,
         );
         if (!days.length) {
@@ -491,7 +607,13 @@ document.addEventListener("click", (e) => {
   if (db && b) navigate(b.dataset.page);
 });
 $("#finder").insertAdjacentHTML("afterbegin", icon("search"));
-$("#theme").onclick = () => db && update(() => (db.dark = !db.dark));
+$("#theme").onclick = () =>
+  db &&
+  preference(
+    "theme",
+    document.body.classList.contains("dark") ? "Light" : "Dark",
+  );
+$("#sideTheme").onclick = () => $("#theme").click();
 $("#search").oninput = () => render();
 document.onkeydown = (e) => {
   if (

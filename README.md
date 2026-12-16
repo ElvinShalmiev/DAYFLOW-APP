@@ -10,7 +10,7 @@ Extract the ZIP first or clone the repository. Open a terminal in the project fo
 - Windows: double-click `start.bat` or run `py -3 app.py`. Install Python with its launcher if neither py nor python is available.
 - Visit **http://127.0.0.1:8765/** in your browser. Keep the terminal running. Use Ctrl+C to stop. Repeat after restarting your computer.
 
-Opening index.html directly launches a temporary demo with fictional data. GitHub Pages can serve that demo from main at / (root) if available on your plan. Pages sites can be public even with private repositories. Never put private files in the published tree. Only the Python server provides persistence.
+Opening index.html directly launches a temporary demo with fictional data. GitHub Pages can serve that demo from gh-pages at / (root) if available on your plan. Pages sites can be public even with private repositories. Never put private files in the published tree. Only the Python server provides persistence.
 
 ## Daily use
 
@@ -61,3 +61,11 @@ For updates, back up first, stop the server, run `git pull --ff-only gitlab main
 - `node tests/test_model.js` uses Node 22+ for deterministic calendar and task tests. Neither Node nor Playwright is needed to run DAYFLOW.
 
 Potential improvements include holiday exceptions, encrypted exports, and incremental storage for larger archives.
+
+## Gnomon appearance
+
+Use Settings → Appearance to adjust the theme, background motion, glass opacity and layout. Static freezes the shader. Reduced also suppresses interface animations. The OS reduced-motion setting takes precedence. Appearance preferences persist in this browser separately from your workspace and JSON backups.
+
+The WebGL2 renderer uses a single fullscreen triangle and the supplied pastel Gnomon settings, capped at one device pixel per CSS pixel. The JavaScript engine handles pointer input, timing, cursor enablement and resize. The shader computes lighting, grain and shadows. The dark overlay leaves shader colours unchanged. Hidden tabs pause drawing. If WebGL2 is unavailable, the workspace uses a solid ivory background with the same dark overlay option.
+
+Use the flag and calendar next to quick add to set priority and schedule. On larger screens the sidebar calendar opens a daily review. On narrow displays use History and its date picker.
