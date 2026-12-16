@@ -55,7 +55,7 @@ function notice(message) {
   $("output").textContent = message;
   timer = setTimeout(() => ($("output").textContent = ""), 5000);
 }
-function demo() {
+function emptyWorkspace() {
   const data = {
     version: 1,
     tasks: [],
@@ -65,41 +65,45 @@ function demo() {
     name: "",
     dark: false,
   };
-  const prev = shift(day, -1);
-  [
-    "Review the quarterly roadmap",
-    "Send feedback on the new homepage",
-    "Prepare slides for team sync",
-    "Follow up with the design team",
-    "Outline next week’s priorities",
-    "Review meeting notes",
-    "Organize project files",
-    "Reply to client emails",
-  ].forEach((title, i) => {
-    const t = create(data, title, i < 2 ? prev : day);
-    t.category = [
-      "Planning",
-      "Design",
-      "Meeting",
-      "Design",
-      "Planning",
-      "",
-      "",
-      "",
-    ][i];
-    t.priority = priorities[[1, 0, 1, 0, 2, 0, 0, 0][i]];
-    if (i < 2) {
-      eventFor(data, t, "forwarded", prev);
-      t.scheduled = day;
-      t.carried = true;
-      t.count = 1;
-      eventFor(data, t, "carried", day);
-    }
-    if (i >= 5) toggle(data, t, day);
-  });
   return data;
 }
+
+// Keep the revision check and write in the same transaction across tabs.
+let browserStore;
+async function browserWorkspace(op, data) {
+  if (!browserStore) {
+    browserStore = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("DAYFLOW-APP", 1);
+      request.onupgradeneeded = () => request.result.createObjectStore("workspace");
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => resolve(request.result);
+    });
+  }
+  return new Promise((resolve, reject) => {
+    const tx = browserStore.transaction("workspace", op === "load" ? "readonly" : "readwrite");
+    const store = tx.objectStore("workspace");
+    const request = store.get("daily");
+    let record;
+    tx.onabort = () => reject(tx.error || Error("Browser storage unavailable."));
+    tx.oncomplete = () => {
+      rev = record.rev;
+      resolve(record.data);
+    };
+    request.onsuccess = () => {
+      record = request.result ?? {rev: 0, data: emptyWorkspace()};
+      if (op === "load") return;
+      if (op !== "save" || record.rev !== rev) {
+        reject(Error("Workspace changed. Reload before editing."));
+        tx.abort();
+        return;
+      }
+      record = {rev: rev + 1, data};
+      store.put(record, "daily");
+    };
+  });
+}
 async function api(op, data) {
+  if (!local) return browserWorkspace(op, data);
   const r = await fetch("/api", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -127,11 +131,9 @@ async function update(action, op = "save", payload) {
     if (action) action();
     if (day !== today()) day = today();
     rollover(db, day);
-    if (local) {
-      const saved = await api(op, op === "save" ? db : payload);
-      if (op !== "save") db = saved;
-      if (rollover(db, day)) db = await api("save", db);
-    }
+    const saved = await api(op, op === "save" ? db : payload);
+    if (op !== "save") db = saved;
+    if (rollover(db, day)) db = await api("save", db);
     return true;
   } catch (e) {
     db = before;
@@ -245,7 +247,6 @@ function calendar() {
 }
 let previousProgress = 0;
 function render() {
-  if (!local) document.title = "DAYFLOW · Preview only";
   if (!db) return;
   appearance();
   calendar();
@@ -264,7 +265,7 @@ function render() {
     )
     .join("");
   $("footer").innerHTML =
-    icon("lock") + (local ? "Stored locally" : "Preview · session only");
+    icon("lock") + (local ? "Stored locally" : "Saved in this browser");
   article.classList.toggle("sheet", ["Settings", "History"].includes(page));
   if (page === "Settings") return settings();
   if (page === "History") return historyView();
@@ -551,7 +552,7 @@ function settings() {
    local
      ? `<div class="actions"><button id="export">Export JSON</button><button id="import">Import JSON</button><input type="file" hidden id="file" accept=".json"><button id="backup">Create backup</button></div>
  <p>Stored in ~/.dayflow/backups</p>${backups.map((name) => `<button class="restore" data-file="${esc(name)}">Restore ${esc(name)}</button>`).join("")}`
-     : "<p>Preview only. Tasks reset on refresh. Run the Python app for private storage and backups.</p>"
+     : '<p>Saved in this browser only. Export a copy before clearing site data or changing devices.</p><button id="export">Export JSON</button>'
  }`;
   $("#name").onchange = (e) => update(() => (db.name = e.target.value.trim()));
   article
@@ -573,8 +574,6 @@ function settings() {
         update(() => (db.days = days));
       }),
   );
-  if (!local) return;
-  $("#backup").onclick = () => update(null, "backup");
   $("#export").onclick = () => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(
@@ -584,6 +583,8 @@ function settings() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   };
+  if (!local) return;
+  $("#backup").onclick = () => update(null, "backup");
   const replace = (op, data) =>
     confirm(
       "Replace all current data? A safety backup will be created first.",
@@ -631,8 +632,8 @@ document.addEventListener("visibilitychange", checkDay);
 setInterval(checkDay, 30000);
 (async () => {
   try {
-    db = local ? await api("load") : demo();
-    if (rollover(db, day) && local) db = await api("save", db);
+    db = await api("load");
+    if (rollover(db, day)) db = await api("save", db);
     render();
   } catch (e) {
     db = null;
