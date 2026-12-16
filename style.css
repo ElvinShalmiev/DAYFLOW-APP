@@ -853,3 +853,99 @@ body:not(.reduced) #theme {
     display: none;
   }
 }
+
+#gate {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 20px;
+}
+#login {
+  position: relative;
+  width: min(100%, 430px);
+  min-width: 0;
+  background: rgb(var(--rgb) / 0.69);
+  border: 1px solid var(--edge);
+  backdrop-filter: blur(24px) saturate(120%);
+  border-radius: 30px;
+  padding: clamp(24px, 6vw, 42px);
+  box-shadow:
+    0 20px 64px #15332f14,
+    inset 0 1px var(--edge);
+  animation: reveal 0.35s var(--ease);
+}
+.dark #login {
+  background: rgb(var(--rgb) / 0.88);
+}
+#login strong {
+  display: flex;
+  font-size: 16px;
+  gap: 10px;
+  padding: 0;
+}
+#loginTheme {
+  position: absolute;
+  top: clamp(24px, 6vw, 42px);
+  right: clamp(24px, 6vw, 42px);
+  padding: 7px;
+  border-radius: 50%;
+}
+#login h1 {
+  font-size: clamp(28px, 7vw, 36px);
+  margin-top: 40px;
+}
+#login p {
+  margin: 8px 0 28px;
+}
+#login label {
+  font-size: 14px;
+  font-weight: 600;
+}
+.secret {
+  display: flex;
+  align-items: center;
+  margin-top: 8px;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+}
+.secret:focus-within {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.secret input {
+  flex: 1;
+  background: none;
+  border: 0;
+  outline: none;
+  padding: 14px;
+  font-size: 16px;
+}
+#reveal {
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+#error {
+  min-height: 34px;
+  color: var(--warm);
+  font-size: 13px;
+  padding: 6px 0;
+}
+#unlock {
+  width: 100%;
+  justify-content: center;
+  padding: 13px;
+  font-weight: 600;
+  font-size: 16px;
+}
+#login small {
+  display: block;
+  text-align: center;
+  margin-top: 20px;
+  font-size: 12px;
+}
+#logout {
+  margin-top: 24px;
+}

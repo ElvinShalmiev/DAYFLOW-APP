@@ -74,30 +74,35 @@ async function browserWorkspace(op, data) {
   if (!browserStore) {
     browserStore = await new Promise((resolve, reject) => {
       const request = indexedDB.open("DAYFLOW-APP", 1);
-      request.onupgradeneeded = () => request.result.createObjectStore("workspace");
+      request.onupgradeneeded = () =>
+        request.result.createObjectStore("workspace");
       request.onerror = () => reject(request.error);
       request.onsuccess = () => resolve(request.result);
     });
   }
   return new Promise((resolve, reject) => {
-    const tx = browserStore.transaction("workspace", op === "load" ? "readonly" : "readwrite");
+    const tx = browserStore.transaction(
+      "workspace",
+      op === "load" ? "readonly" : "readwrite",
+    );
     const store = tx.objectStore("workspace");
     const request = store.get("daily");
     let record;
-    tx.onabort = () => reject(tx.error || Error("Browser storage unavailable."));
+    tx.onabort = () =>
+      reject(tx.error || Error("Browser storage unavailable."));
     tx.oncomplete = () => {
       rev = record.rev;
       resolve(record.data);
     };
     request.onsuccess = () => {
-      record = request.result ?? {rev: 0, data: emptyWorkspace()};
+      record = request.result ?? { rev: 0, data: emptyWorkspace() };
       if (op === "load") return;
       if (op !== "save" || record.rev !== rev) {
         reject(Error("Workspace changed. Reload before editing."));
         tx.abort();
         return;
       }
-      record = {rev: rev + 1, data};
+      record = { rev: rev + 1, data };
       store.put(record, "daily");
     };
   });
@@ -106,9 +111,10 @@ async function api(op, data) {
   if (!local) return browserWorkspace(op, data);
   const r = await fetch("/api", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: sessionHeaders(),
     body: JSON.stringify({ op, rev, data }),
   });
+  if (r.status === 401) lock();
   if (!r.ok)
     throw Error(
       r.status === 409
@@ -187,7 +193,7 @@ function appearance() {
       ? systemDark.matches
       : prefs.theme
         ? prefs.theme === "Dark"
-        : db.dark;
+        : !!db?.dark;
   for (const [name, value] of Object.entries({
     dark,
     compact: prefs.layout === "Compact",
@@ -198,7 +204,9 @@ function appearance() {
   })) {
     document.body.classList.toggle(name, value);
   }
-  $("#theme").innerHTML = icon(dark ? "Today" : "moon");
+  $("#loginTheme").innerHTML = $("#theme").innerHTML = icon(
+    dark ? "Today" : "moon",
+  );
   $("#sideTheme").innerHTML =
     icon(dark ? "Today" : "moon") + (dark ? "Light mode" : "Dark mode");
   window.dispatchEvent(new Event("appearance"));
@@ -213,7 +221,7 @@ function preference(key, value) {
   appearance();
   if (page === "Settings") settings();
 }
-systemDark.onchange = () => db && appearance();
+systemDark.onchange = appearance;
 let month = day.slice(0, 7) + "-01";
 function calendar() {
   const first = date(month);
@@ -554,6 +562,11 @@ function settings() {
  <p>Stored in ~/.dayflow/backups</p>${backups.map((name) => `<button class="restore" data-file="${esc(name)}">Restore ${esc(name)}</button>`).join("")}`
      : '<p>Saved in this browser only. Export a copy before clearing site data or changing devices.</p><button id="export">Export JSON</button>'
  }`;
+  article.insertAdjacentHTML(
+    "beforeend",
+    '<button id="logout">Log out</button>',
+  );
+  $("#logout").onclick = lock;
   $("#name").onchange = (e) => update(() => (db.name = e.target.value.trim()));
   article
     .querySelectorAll("[data-pref]")
@@ -630,13 +643,151 @@ document.onkeydown = (e) => {
 window.addEventListener("focus", checkDay);
 document.addEventListener("visibilitychange", checkDay);
 setInterval(checkDay, 30000);
-(async () => {
+// Per-document session. No password or bearer token in persistent storage.
+const idleLimit = 15 * 60 * 1000;
+let token = "",
+  lastActivity = 0,
+  lastPing = 0,
+  idleTimer,
+  locking = false;
+const sessionHeaders = () => ({
+  "Content-Type": "application/json",
+  "X-Dayflow-Session": token,
+});
+const password = $("#password");
+$(".brand").append($("aside strong").cloneNode(true));
+$("#loginTheme").onclick = () =>
+  preference(
+    "theme",
+    document.body.classList.contains("dark") ? "Light" : "Dark",
+  );
+appearance();
+
+function mask(show) {
+  password.type = show ? "text" : "password";
+  $("#reveal").setAttribute(
+    "aria-label",
+    show ? "Hide password" : "Show password",
+  );
+  $("#reveal").innerHTML = icon("eye");
+}
+paths.eye = "M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0";
+mask(false);
+$("#reveal").onclick = () => {
+  mask(password.type === "password");
+  if (password.type === "text")
+    $("#reveal path").setAttribute("d", paths.eye + "M3 3L21 21");
+  password.focus();
+};
+password.oninput = () => ($("#error").textContent = "");
+
+async function authenticate(value) {
+  if (local) {
+    const response = await fetch("/unlock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: value }),
+    });
+    if (response.status === 429)
+      throw Error("Too many attempts. Try again shortly.");
+    if (response.status === 401) return false;
+    if (!response.ok) throw Error("Cannot connect to DAYFLOW.");
+    token = (await response.json()).token;
+    return true;
+  }
+  // Archived release. Shared sign-in credentials have been retired.
+  return false;
+}
+
+function revoke() {
+  if (!token) return;
+  fetch("/logout", {
+    method: "POST",
+    headers: sessionHeaders(),
+    body: "{}",
+    keepalive: true,
+  }).catch(() => {});
+  token = "";
+}
+function lock() {
+  if (locking) return;
+  locking = true;
+  $(".app").hidden = true;
+  modal.close();
+  revoke();
+  location.reload();
+}
+function checkIdle() {
+  if (!lastActivity || locking) return;
+  const remaining = idleLimit - (Date.now() - lastActivity);
+  if (remaining <= 0) return lock();
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(checkIdle, remaining);
+}
+function activity(event) {
+  if (!event.isTrusted || !lastActivity || locking) return;
+  const now = Date.now();
+  if (now - lastActivity >= idleLimit) return lock();
+  lastActivity = now;
+  if (token && now - lastPing >= 15000) {
+    lastPing = now;
+    fetch("/activity", {
+      method: "POST",
+      headers: sessionHeaders(),
+      body: "{}",
+    })
+      .then((r) => {
+        if (!r.ok) lock();
+      })
+      .catch(lock);
+  }
+}
+for (const event of [
+  "pointerdown",
+  "pointermove",
+  "keydown",
+  "wheel",
+  "touchstart",
+])
+  window.addEventListener(event, activity, { capture: true, passive: true });
+window.addEventListener("focus", checkIdle, true);
+document.addEventListener("visibilitychange", checkIdle, true);
+window.addEventListener("pagehide", () => {
+  $(".app").hidden = true;
+  modal.close();
+  password.value = "";
+  revoke();
+});
+window.addEventListener("pageshow", (e) => {
+  if (e.persisted) lock();
+});
+
+$("#login").onsubmit = async (e) => {
+  e.preventDefault();
+  if ($("#unlock").disabled) return;
+  $("#unlock").disabled = true;
+  $("#error").textContent = "";
   try {
+    const attempt = authenticate(password.value);
+    password.value = "";
+    mask(false);
+    if (!(await attempt)) throw Error("Incorrect password. Try again.");
+    day = selected = today();
+    month = day.slice(0, 7) + "-01";
     db = await api("load");
     if (rollover(db, day)) db = await api("save", db);
     render();
-  } catch (e) {
+    lastActivity = lastPing = Date.now();
+    checkIdle();
+    $("#gate").hidden = true;
+    $(".app").hidden = false;
+    $("#quick")?.focus();
+  } catch (error) {
+    revoke();
     db = null;
-    article.textContent = "Unable to open DAYFLOW. " + e.message;
+    $("#error").textContent = error.message;
+    password.focus();
+  } finally {
+    $("#unlock").disabled = false;
   }
-})();
+};
