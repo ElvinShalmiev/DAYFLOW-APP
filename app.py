@@ -1,3 +1,8 @@
+import hashlib
+import hmac
+import secrets
+import threading
+import time
 import json
 import os
 import sqlite3
@@ -9,6 +14,52 @@ STATIC = Path(__file__).resolve().parent / "static"
 FILES = {"/": ("index.html","text/html"), "/style.css": ("style.css","text/css"),
          "/background.js": ("background.js", "text/javascript"),
          "/app.js": ("app.js","text/javascript"), "/model.js": ("model.js","text/javascript")}
+
+
+# Archived release. Shared credentials have been retired.
+SALT = secrets.token_bytes(16)
+VERIFIER = None
+IDLE_SECONDS = 900
+
+
+class Sessions:
+    def __init__(self, verifier=VERIFIER):
+        self.verifier = verifier
+        self.tokens = {}
+        self.lock = threading.Lock()
+        self.failures = 0
+        self.retry_at = 0
+
+    def login(self, password):
+        if not isinstance(password, str) or len(password) > 256:
+            raise ValueError
+        with self.lock:
+            now = time.monotonic()
+            if now < self.retry_at:
+                return 429, {}
+            candidate = hashlib.pbkdf2_hmac("sha256", password.encode(), SALT, 600000)
+            if self.verifier is None or not hmac.compare_digest(candidate, self.verifier):
+                self.failures = min(10, self.failures + 1)
+                if self.failures >= 5:
+                    self.retry_at = now + 2 ** (self.failures - 4)
+                return 401, {}
+            self.failures = 0
+            self.tokens = {k: t for k, t in self.tokens.items() if t > now}
+            token = secrets.token_urlsafe(32)
+            self.tokens[token] = time.monotonic() + IDLE_SECONDS
+            return 200, {"token": token}
+
+    def authorize(self, token, logout=False):
+        with self.lock:
+            now = time.monotonic()
+            if self.tokens.get(token, 0) <= now:
+                self.tokens.pop(token, None)
+                return False
+            if logout:
+                del self.tokens[token]
+            else:
+                self.tokens[token] = now + IDLE_SECONDS
+            return True
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -38,16 +89,31 @@ class Handler(BaseHTTPRequestHandler):
         self.reply((STATIC/name).read_bytes(), mime)
 
     def do_POST(self):
-        if (self.path != "/api" or self.headers.get("Host") != self.host or
+        if (self.path not in ("/api", "/unlock", "/logout", "/activity") or self.headers.get("Host") != self.host or
                 self.headers.get("Origin") != "http://" + self.host or
                 self.headers.get("Content-Type") != "application/json"):
             return self.send_error(403)
+        if self.path != "/unlock":
+            token = self.headers.get("X-Dayflow-Session")
+            if not self.server.sessions.authorize(token, self.path == "/logout"):
+                return self.send_error(401)
+            if self.path != "/api":
+                return self.reply(b"{}")
         try:
             n = int(self.headers.get("Content-Length", "0"))
             if not 0 < n <= LIMIT + 1024:
                 return self.send_error(413)
+            if self.path == "/unlock" and n > 2048:
+                return self.send_error(413)
             args = json.loads(self.rfile.read(n).decode())
-            result = self.server.store.run(**args)
+            if not isinstance(args, dict):
+                return self.send_error(400)
+            if self.path == "/unlock":
+                status, result = self.server.sessions.login(args.get("password"))
+                if status != 200:
+                    return self.send_error(status)
+            else:
+                result = self.server.store.run(**args)
             self.reply(json.dumps(result, ensure_ascii=False).encode())
         except Conflict:
             self.send_error(409)
@@ -61,6 +127,7 @@ if __name__ == "__main__":
     if os.name == "posix":
         os.umask(0o077)
     with ThreadingHTTPServer(("127.0.0.1", 8765), Handler) as server:
+        server.sessions = Sessions()
         server.store = Store(Path.home()/".dayflow")
         print("Open http://127.0.0.1:8765   Ctrl+C to stop")
         try:

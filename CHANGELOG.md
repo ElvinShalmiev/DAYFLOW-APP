@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0
+
+- Added per-tab unlock, logout and 15-minute idle locking. Python enforces server sessions. GitHub Pages uses a browser privacy screen.
+
 ## 1.1.0
 
 - Added the Gnomon WebGL2 background, translucent panels, calendar shortcuts and appearance preferences.

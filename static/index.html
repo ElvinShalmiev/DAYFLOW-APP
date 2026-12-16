@@ -11,7 +11,35 @@
   </head>
   <body>
     <canvas id="gl" aria-hidden="true"></canvas>
-    <div class="app">
+    <section id="gate" aria-label="Unlock DAYFLOW">
+      <form id="login" method="post">
+        <div class="brand"></div>
+        <button
+          id="loginTheme"
+          type="button"
+          aria-label="Toggle theme"
+        ></button>
+        <h1>Welcome back</h1>
+        <p>Enter your password to open DAYFLOW.</p>
+        <label for="password">Password</label>
+        <div class="secret">
+          <input
+            type="password"
+            id="password"
+            autocomplete="current-password"
+            placeholder="Enter password"
+            maxlength="256"
+            required
+            autofocus
+          />
+          <button type="button" id="reveal" aria-label="Show password"></button>
+        </div>
+        <div id="error" role="alert"></div>
+        <button class="primary" id="unlock">Unlock</button>
+        <small>Locks after 15 minutes of inactivity</small>
+      </form>
+    </section>
+    <div class="app" hidden>
       <aside>
         <strong
           ><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">

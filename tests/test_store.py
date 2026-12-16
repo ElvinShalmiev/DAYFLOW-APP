@@ -3,7 +3,7 @@ import tempfile
 import threading
 import unittest
 from http.client import HTTPConnection
-from app import Handler, ThreadingHTTPServer
+from app import Sessions, SALT, Handler, ThreadingHTTPServer
 from database import Store, Conflict
 
 
@@ -42,10 +42,11 @@ class Tests(unittest.TestCase):
     def test_origin(self):
         with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
             server.store = self.store
+            server.sessions = Sessions()
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
                 for origin, status in [('https://example.org', 403), ('null', 403),
-                                       ('http://127.0.0.1:%d' % server.server_port, 200)]:
+                                       ('http://127.0.0.1:%d' % server.server_port, 401)]:
                     conn = HTTPConnection(*server.server_address)
                     conn.request('POST', '/api', json.dumps(dict(op='save', rev=0, data=self.data)),
                                  {'Origin': origin, 'Content-Type': 'application/json'})
@@ -53,3 +54,21 @@ class Tests(unittest.TestCase):
                     conn.close()
             finally:
                 server.shutdown()
+
+    def test_sessions(self):
+        import hashlib
+        import secrets
+        from unittest.mock import patch
+        password = secrets.token_hex(16)
+        auth = Sessions(hashlib.pbkdf2_hmac('sha256', password.encode(), SALT, 600000))
+        self.assertEqual(auth.login(password + 'x')[0], 401)
+        with patch("app.time.monotonic", return_value=0) as clock:
+            token = auth.login(password)[1]['token']
+            self.assertFalse(auth.authorize('bad'))
+            clock.return_value = 899
+            self.assertTrue(auth.authorize(token))
+            clock.return_value = 1799
+            self.assertFalse(auth.authorize(token))
+            token = auth.login(password)[1]['token']
+            self.assertTrue(auth.authorize(token, logout=True))
+            self.assertFalse(auth.authorize(token))

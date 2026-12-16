@@ -69,3 +69,11 @@ Use Settings → Appearance to adjust the theme, background motion, glass opacit
 The WebGL2 renderer uses a single fullscreen triangle and the supplied pastel Gnomon settings, capped at one device pixel per CSS pixel. The JavaScript engine handles pointer input, timing, cursor enablement and resize. The shader computes lighting, grain and shadows. The dark overlay leaves shader colours unchanged. Hidden tabs pause drawing. If WebGL2 is unavailable, the workspace uses a solid ivory background with the same dark overlay option.
 
 Use the flag and calendar next to quick add to set priority and schedule. On larger screens the sidebar calendar opens a daily review. On narrow displays use History and its date picker.
+
+## Unlocking DAYFLOW
+
+Open or refresh the page and enter your case-sensitive password. Use Enter or Unlock. Settings → Log out locks the current tab. Each tab locks after 15 minutes without input, including time in the background. A refresh ends the tab session. The theme button is available before unlocking.
+
+The Python app checks a salted PBKDF2-HMAC-SHA256 verifier (600,000 iterations) and delays repeated failures. Each login issues a random in-memory session token. The server enforces idle expiry and requires the token for every workspace operation, including backups. Restarting the server invalidates sessions. This protects the HTTP interface. It does not encrypt the SQLite database or protect files from someone who can access your OS account.
+
+**GitHub Pages provides a visual privacy lock only.** Password verification runs in the browser with Web Crypto before loading IndexedDB. The static site cannot enforce server authentication. Anyone with developer tools, access to the browser profile, or scripts on the same origin can bypass the screen or read unencrypted tasks. Both builds contain salted verifiers that allow offline password guessing. A weak or reused password is risky. Use a private OS account and disk encryption for sensitive work. No plaintext password is bundled or saved by DAYFLOW.
