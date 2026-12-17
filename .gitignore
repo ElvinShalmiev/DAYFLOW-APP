@@ -13,3 +13,9 @@
 !/tests/
 !/tests/test*.py
 !/tests/test*.js
+!/static/earth/
+!/static/earth/*.js
+!/static/earth/planet.glb
+!/static/earth/planet-lights.glb
+!/static/earth/planet-clouds.png
+!/static/earth/NOTICE.txt

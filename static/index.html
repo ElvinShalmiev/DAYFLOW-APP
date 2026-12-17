@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>DAYFLOW</title>
     <link rel="stylesheet" href="style.css" />
-    <script defer src="background.js"></script>
     <script defer src="model.js"></script>
     <script defer src="app.js"></script>
+    <script type="module" src="background.js"></script>
   </head>
   <body>
     <canvas id="gl" aria-hidden="true"></canvas>
@@ -26,6 +26,7 @@
           <input
             type="password"
             id="password"
+            disabled
             autocomplete="current-password"
             placeholder="Enter password"
             maxlength="256"
@@ -35,7 +36,7 @@
           <button type="button" id="reveal" aria-label="Show password"></button>
         </div>
         <div id="error" role="alert"></div>
-        <button class="primary" id="unlock">Unlock</button>
+        <button class="primary" id="unlock" disabled>Unlock</button>
         <small>Locks after 15 minutes of inactivity</small>
       </form>
     </section>

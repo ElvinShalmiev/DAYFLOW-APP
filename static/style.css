@@ -7,7 +7,7 @@ body {
   --accent: #245e57;
   --bg: #fafbf8;
   --rgb: 255 255 255;
-  --alpha: 0.49;
+  --alpha: 0.78;
   --panel: rgb(var(--rgb) / var(--alpha));
   --edge: rgb(255 255 255/0.6);
   --line: #23483c20;
@@ -22,7 +22,7 @@ body {
     15px/1.45 "Segoe UI",
     Arial,
     sans-serif;
-  background: #f3e4d6;
+  background: #040a1e;
 }
 body.dark {
   color-scheme: dark;
@@ -38,13 +38,12 @@ body.dark {
   --alpha: 0.74;
 }
 body.clear {
-  --alpha: 0.33;
+  --alpha: 0.69;
 }
 body.solid {
   --alpha: 0.9;
 }
-#gl,
-body:before {
+#gl {
   position: fixed;
   inset: 0;
   width: 100%;
@@ -52,17 +51,17 @@ body:before {
   pointer-events: none;
   z-index: 0;
   display: block;
+  visibility: hidden;
 }
-body:before {
-  content: "";
-  background: #f3e4d6;
+#gl[data-earth-state="ready"] {
+  visibility: visible;
 }
-.dark:after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  background: #061413be;
-  pointer-events: none;
+/* Only the page title and breadcrumb sit directly over space. */
+#crumb,
+article:not(.sheet) > .heading > div:first-child,
+article:not(.sheet) > .heading > div:first-child span {
+  color: #f5f9ff;
+  text-shadow: 0 1px 4px #040a1e, 0 0 14px #040a1e;
 }
 [hidden] {
   display: none !important;
@@ -866,7 +865,7 @@ body:not(.reduced) #theme {
   position: relative;
   width: min(100%, 430px);
   min-width: 0;
-  background: rgb(var(--rgb) / 0.69);
+  background: rgb(var(--rgb) / 0.84);
   border: 1px solid var(--edge);
   backdrop-filter: blur(24px) saturate(120%);
   border-radius: 30px;

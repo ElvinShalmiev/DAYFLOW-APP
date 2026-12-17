@@ -791,3 +791,7 @@ $("#login").onsubmit = async (e) => {
     $("#unlock").disabled = false;
   }
 };
+
+// A fast submit during a reload must never race the deferred login handler.
+password.disabled = false;
+$("#unlock").disabled = false;

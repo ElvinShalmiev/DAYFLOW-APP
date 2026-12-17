@@ -62,11 +62,13 @@ For updates, back up first, stop the server, run `git pull --ff-only gitlab main
 
 Potential improvements include holiday exceptions, encrypted exports, and incremental storage for larger archives.
 
-## Gnomon appearance
+## Earth background and appearance
 
 Use Settings → Appearance to adjust the theme, background motion, glass opacity and layout. Static freezes the shader. Reduced also suppresses interface animations. The OS reduced-motion setting takes precedence. Appearance preferences persist in this browser separately from your workspace and JSON backups.
 
-The WebGL2 renderer uses a single fullscreen triangle and the supplied pastel Gnomon settings, capped at one device pixel per CSS pixel. The JavaScript engine handles pointer input, timing, cursor enablement and resize. The shader computes lighting, grain and shadows. The dark overlay leaves shader colours unchanged. Hidden tabs pause drawing. If WebGL2 is unavailable, the workspace uses a solid ivory background with the same dark overlay option.
+The fixed Earth canvas follows native document scroll. Short views stay at the opening horizon. Longer task lists move the globe left, right and back to centre. The canvas never handles clicks or wheel gestures. The renderer pauses when the tab is hidden. If WebGL, WebP or a required asset fails, the interface remains usable over a solid space colour.
+
+Serve the application with the Python launcher or an HTTP(S) static server. The renderer uses ES modules and fetches the original GLB models, cloud texture and decoder from the same origin. Keep the entire `static/earth/` directory with the app. There is no runtime CDN or build step. `static/background.js` owns the lifecycle, `earth/scene.js` holds the scene and motion settings, and `earth/shaders.js` holds the GLSL. See `earth/NOTICE.txt` for third-party sources and licences.
 
 Use the flag and calendar next to quick add to set priority and schedule. On larger screens the sidebar calendar opens a daily review. On narrow displays use History and its date picker.
 

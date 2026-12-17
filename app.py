@@ -16,6 +16,19 @@ FILES = {"/": ("index.html","text/html"), "/style.css": ("style.css","text/css")
          "/app.js": ("app.js","text/javascript"), "/model.js": ("model.js","text/javascript")}
 
 
+# Local Earth modules and media only. Never serve arbitrary filesystem paths.
+for asset, mime in {
+    "scene.js": "text/javascript",
+    "shaders.js": "text/javascript",
+    "three-r143.js": "text/javascript",
+    "draco_decoder.js": "text/javascript",
+    "planet.glb": "model/gltf-binary",
+    "planet-lights.glb": "model/gltf-binary",
+    "planet-clouds.png": "image/png",
+}.items():
+    FILES["/earth/" + asset] = ("earth/" + asset, mime)
+
+
 # Archived release. Shared credentials have been retired.
 SALT = secrets.token_bytes(16)
 VERIFIER = None
@@ -74,11 +87,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def reply(self, body, mime="application/json"):
         self.send_response(200)
-        self.send_header("Content-Type", mime + "; charset=utf-8")
+        if mime.startswith(("text/", "application/json")):
+            mime += "; charset=utf-8"
+        self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        cache = "private, no-cache" if self.path.startswith("/earth/") else "no-store"
+        self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
+        # r143 decodes GLB image blobs and builds a local Draco worker.
+        self.send_header("Content-Security-Policy", (
+            "default-src 'self'; connect-src 'self' blob:; img-src 'self' blob: data:; "
+            "worker-src blob:; frame-ancestors 'none'; object-src 'none'; "
+            "base-uri 'none'; form-action 'none'"
+        ))
         self.end_headers()
         self.wfile.write(body)
 
