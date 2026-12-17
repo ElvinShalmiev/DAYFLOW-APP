@@ -15,7 +15,7 @@ body {
   --warm: #994829;
   --radius: 24px;
   --gap: 24px;
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease: cubic-bezier(0.25, 0.8, 0.3, 1);
   margin: 0;
   color: var(--ink);
   font:
@@ -52,9 +52,12 @@ body.solid {
   z-index: 0;
   display: block;
   visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.8s ease-out;
 }
 #gl[data-earth-state="ready"] {
   visibility: visible;
+  opacity: 1;
 }
 /* Only the page title and breadcrumb sit directly over space. */
 #crumb,
@@ -143,8 +146,9 @@ button {
   font-size: 14px;
   font-weight: 500;
   transition:
-    background 0.22s var(--ease),
-    transform 0.14s;
+    background-color 0.32s var(--ease),
+    color 0.32s var(--ease),
+    transform 0.18s var(--ease);
 }
 button:hover:enabled {
   background: rgb(var(--rgb) / 0.8);
@@ -380,7 +384,7 @@ progress::-webkit-progress-bar {
 progress::-webkit-progress-value {
   background: linear-gradient(90deg, #245e57, #59b8a6);
   border-radius: 8px;
-  transition: width 0.35s var(--ease);
+  transition: width 0.6s var(--ease);
 }
 progress::-moz-progress-bar {
   background: #459b8c;
@@ -497,7 +501,7 @@ input[type="checkbox"] {
   border-radius: 50%;
   border: 1.5px solid var(--muted);
   background: transparent;
-  transition: background 0.14s;
+  transition: background-color 0.22s var(--ease);
 }
 .row input:checked {
   background: #245e57;
@@ -634,7 +638,7 @@ output:not(:empty) {
 }
 dialog[open] {
   background: rgb(var(--rgb) / 0.9);
-  animation: reveal 0.22s var(--ease);
+  animation: reveal 0.38s var(--ease);
 }
 dialog label,
 .actions label {
@@ -659,18 +663,24 @@ dialog .bar {
     transform: translateY(5px);
   }
 }
-article,
-.row {
-  animation: reveal 0.22s var(--ease);
+/* Rebuilding search results or saving an edit must not flash the whole list. */
+.row.added {
+  animation: reveal 0.36s var(--ease);
 }
 .reduced * {
   animation: none !important;
   transition: none !important;
 }
+.reduced progress::-webkit-progress-value {
+  transition: none;
+}
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;
     transition: none !important;
+  }
+  progress::-webkit-progress-value {
+    transition: none;
   }
 }
 @media (max-height: 785px) {
@@ -841,12 +851,6 @@ footer {
 output {
   z-index: 2;
 }
-body:not(.reduced) #theme {
-  transition:
-    background 0.22s var(--ease),
-    transform 0.14s,
-    color 0.22s;
-}
 @media (max-width: 1120px) {
   #sideTheme {
     display: none;
@@ -873,7 +877,7 @@ body:not(.reduced) #theme {
   box-shadow:
     0 20px 64px #15332f14,
     inset 0 1px var(--edge);
-  animation: reveal 0.35s var(--ease);
+  animation: reveal 0.6s var(--ease);
 }
 .dark #login {
   background: rgb(var(--rgb) / 0.88);
@@ -947,4 +951,10 @@ body:not(.reduced) #theme {
 }
 #logout {
   margin-top: 24px;
+}
+#setup {
+  margin-top: 16px;
+}
+#transferError {
+  color: var(--warm);
 }
