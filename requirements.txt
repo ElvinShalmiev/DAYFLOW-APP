@@ -1,0 +1,2 @@
+# AES-256-GCM for the local SQLite workspace and its backups
+cryptography==50.0.0

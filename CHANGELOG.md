@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — private setup
+
+- Replaced shared authentication values and the personal default with per-installation setup.
+- Added encrypted SQLite payloads, backups, browser storage and portable exports.
+- Added explicit legacy migration, local Git identity checks and stricter browser policies.
+- Slowed the Earth and interface, improved pause and resume, and removed task-list flicker.
+
 ## 1.2.0
 
 - Added per-tab unlock, logout and 15-minute idle locking. Python enforces server sessions. GitHub Pages uses a browser privacy screen.

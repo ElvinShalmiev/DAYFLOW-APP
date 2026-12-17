@@ -23,7 +23,7 @@ class EarthTests(unittest.TestCase):
         pw = sync_playwright().start()
         cls.addClassCleanup(pw.stop)
         cls.browser = pw.chromium.launch(
-            executable_path=shutil.which("chromium"), args=["--enable-unsafe-swiftshader"]
+            executable_path=shutil.which("chromium"), args=["--enable-unsafe-swiftshader", "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]
         )
         cls.addClassCleanup(cls.browser.close)
 
@@ -74,6 +74,68 @@ class EarthTests(unittest.TestCase):
         self.page.add_init_script("HTMLCanvasElement.prototype.getContext = () => null")
         self.open("webgl-unavailable")
         self.assertFalse(self.page.is_visible("#gl"))
+
+    def test_motion_clock_and_pause(self):
+        page = self.page
+        page.emulate_media(reduced_motion="no-preference")
+        page.set_viewport_size({"width": 360, "height": 540})
+        # Step just the Earth loop and observe the final shader's actual clock.
+        page.add_init_script("""
+          const raf = window.requestAnimationFrame;
+          const cancel = window.cancelAnimationFrame;
+          let pending, clock, time;
+          window.hasFrame = () => !!pending;
+          window.requestAnimationFrame = fn => {
+            if (fn.name !== "frame") return raf(fn);
+            if (pending) throw Error("Duplicate Earth frame");
+            pending = fn;
+            document.getElementById("gl").dataset.queued = "true";
+            return -1;
+          };
+          window.cancelAnimationFrame = id => {
+            if (id === -1) pending = null;
+            else cancel(id);
+          };
+          const glProto = WebGLRenderingContext.prototype;
+          const lookup = glProto.getUniformLocation, write = glProto.uniform1f;
+          glProto.getUniformLocation = function(program, name) {
+            const loc = lookup.call(this, program, name);
+            if (name === "iTime") clock = loc;
+            return loc;
+          };
+          glProto.uniform1f = function(loc, value) {
+            if (loc === clock) time = value;
+            write.call(this, loc, value);
+          };
+          window.step = ms => {
+            const next = pending;
+            pending = null;
+            next(ms);
+            return time;
+          };
+          window.hide = value => {
+            Object.defineProperty(document, "hidden", {value, configurable: true});
+            document.dispatchEvent(new Event("visibilitychange"));
+          };
+          window.still = value => {
+            document.body.classList.toggle("still", value);
+            dispatchEvent(new Event("appearance"));
+          };
+        """)
+        page.goto(self.url)
+        page.wait_for_selector("#gl[data-queued]", state="attached")
+        self.assertEqual(page.evaluate("step(1000)"), 0)
+        self.assertAlmostEqual(page.evaluate("step(1050)"), 0.02)
+        page.evaluate("hide(true)")
+        self.assertFalse(page.evaluate("hasFrame()"))
+        self.assertAlmostEqual(page.evaluate("hide(false); step(61050)"), 0.02)
+        self.assertAlmostEqual(page.evaluate("step(61100)"), 0.04)
+        self.assertAlmostEqual(page.evaluate("still(true); step(61150)"), 0.04)
+        self.assertFalse(page.evaluate("hasFrame()"))
+        self.assertAlmostEqual(page.evaluate("still(false); step(90000)"), 0.04)
+        self.assertAlmostEqual(page.evaluate("step(90050)"), 0.06)
+        self.assertTrue(page.evaluate("EarthBackground.ready"))
+        self.assertEqual(self.errors, [])
 
     def test_missing_asset(self):
         self.page.route("**/planet.glb", lambda route: route.abort())

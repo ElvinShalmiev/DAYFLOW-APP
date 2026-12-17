@@ -68,53 +68,20 @@ function emptyWorkspace() {
   return data;
 }
 
-// Keep the revision check and write in the same transaction across tabs.
-let browserStore;
-async function browserWorkspace(op, data) {
-  if (!browserStore) {
-    browserStore = await new Promise((resolve, reject) => {
-      const request = indexedDB.open("DAYFLOW-APP", 1);
-      request.onupgradeneeded = () =>
-        request.result.createObjectStore("workspace");
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => resolve(request.result);
-    });
-  }
-  return new Promise((resolve, reject) => {
-    const tx = browserStore.transaction(
-      "workspace",
-      op === "load" ? "readonly" : "readwrite",
-    );
-    const store = tx.objectStore("workspace");
-    const request = store.get("daily");
-    let record;
-    tx.onabort = () =>
-      reject(tx.error || Error("Browser storage unavailable."));
-    tx.oncomplete = () => {
-      rev = record.rev;
-      resolve(record.data);
-    };
-    request.onsuccess = () => {
-      record = request.result ?? { rev: 0, data: emptyWorkspace() };
-      if (op === "load") return;
-      if (op !== "save" || record.rev !== rev) {
-        reject(Error("Workspace changed. Reload before editing."));
-        tx.abort();
-        return;
-      }
-      record = { rev: rev + 1, data };
-      store.put(record, "daily");
-    };
-  });
-}
 async function api(op, data) {
-  if (!local) return browserWorkspace(op, data);
+  if (!local) {
+    if (op === "save" || op === "import") return Vault.save(data);
+    throw Error("Unsupported operation in browser storage.");
+  }
   const r = await fetch("/api", {
     method: "POST",
     headers: sessionHeaders(),
     body: JSON.stringify({ op, rev, data }),
   });
-  if (r.status === 401) lock();
+  if (r.status === 401) {
+    lock();
+    throw Error("Session expired.");
+  }
   if (!r.ok)
     throw Error(
       r.status === 409
@@ -125,7 +92,7 @@ async function api(op, data) {
     );
   const result = await r.json();
   ({ rev, backups } = result);
-  return result.data;
+  return Vault.validate(result.data);
 }
 async function update(action, op = "save", payload) {
   while (busy) await new Promise((resolve) => setTimeout(resolve, 30));
@@ -138,16 +105,18 @@ async function update(action, op = "save", payload) {
     if (day !== today()) day = today();
     rollover(db, day);
     const saved = await api(op, op === "save" ? db : payload);
+    if (locking) return false;
     if (op !== "save") db = saved;
     if (rollover(db, day)) db = await api("save", db);
     return true;
   } catch (e) {
+    if (locking) return false;
     db = before;
     alert("Not saved. " + e.message);
     return false;
   } finally {
     busy = false;
-    if (!field || !focused.isConnected || op !== "save") render();
+    if (!locking && (!field || !focused.isConnected || op !== "save")) render();
   }
 }
 function checkDay() {
@@ -156,23 +125,29 @@ function checkDay() {
   selected = day;
   update();
 }
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+let pageReveal;
+reducedMotion.addEventListener("change", () => pageReveal?.cancel());
+function revealPage() {
+  pageReveal?.cancel();
+  if (reducedMotion.matches || prefs.motion === "Reduced") return;
+  pageReveal = article.animate(
+    [
+      { opacity: 0.65, transform: "translateY(4px)" },
+      { opacity: 1, transform: "none" },
+    ],
+    { duration: 400, easing: "cubic-bezier(0.25, 0.8, 0.3, 1)" },
+  );
+}
 function navigate(p) {
+  const changed = page !== p;
+  if (changed) previousProgress = null;
   page = p;
-  if (
-    !document.body.classList.contains("reduced") &&
-    !matchMedia("(prefers-reduced-motion: reduce)").matches
-  )
-    article.animate(
-      [
-        { opacity: 0.4, transform: "translateY(4px)" },
-        { opacity: 1, transform: "none" },
-      ],
-      { duration: 220 },
-    );
   filter = "";
   $("#search").value = "";
   expanded = false;
   render();
+  if (changed) revealPage();
 }
 
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
@@ -188,6 +163,7 @@ try {
     if (typeof saved?.[key] === "string") prefs[key] = saved[key];
 } catch {}
 function appearance() {
+  if (prefs.motion === "Reduced") pageReveal?.cancel();
   const dark =
     prefs.theme === "System"
       ? systemDark.matches
@@ -219,7 +195,9 @@ function preference(key, value) {
     notice("Preferences available for this session only");
   }
   appearance();
-  if (page === "Settings") settings();
+  // Keep keyboard focus and scroll position when adjusting motion or theme.
+  const control = article.querySelector(`[data-pref="${key}"]`);
+  if (control) control.value = value;
 }
 systemDark.onchange = appearance;
 let month = day.slice(0, 7) + "-01";
@@ -253,7 +231,7 @@ function calendar() {
       }),
   );
 }
-let previousProgress = 0;
+let previousProgress = null;
 function render() {
   if (!db) return;
   appearance();
@@ -312,12 +290,15 @@ function render() {
        `<div><i>${icon(key)}</i><b>${n}</b><span>${label}</span></div>`,
    )
    .join("")}</div>
- <div class="meter"><div class="progress"><b>Daily progress</b><b>${percent}%</b></div><progress aria-label="Daily progress" max="100" value="${previousProgress}"></progress></div></section>
+ <div class="meter"><div class="progress"><b>Daily progress</b><b>${percent}%</b></div><progress aria-label="Daily progress" max="100" value="${previousProgress ?? percent}"></progress></div></section>
   ${page === "Carryover" ? "" : `<form id="add">${icon("plus")}<input id="quick" maxlength="240" required aria-label="Quick Add Task" placeholder="${innerWidth < 600 ? `Add a task for ${when}…` : `What would you like to accomplish ${when}?`}" value="${esc(draft)}"><label class="pick" title="Priority">${icon("flag")}<select id="priority" aria-label="Task priority">${options($("#priority")?.value || "Normal")}</select></label><label class="pick" title="Schedule">${icon("Tomorrow")}<input type="date" min="${day}" max="9999-12-31" id="schedule" aria-label="Schedule date" data-target="${target}" value="${planned}"></label><button class="primary" aria-label="Add task"><span>Add task</span> ${icon("arrow")}</button></form>`}
  <section class="tasks"><div class="bar"><h2>${page === "Today" ? "My tasks" : isNext ? "Next working day" : "Carried tasks"}</h2><label>${icon("filter")}<select id="filter" aria-label="Filter priority"><option value="">All priorities</option>${options(filter)}</select></label></div><div id="rows"></div></section>`;
-  const progress = $("progress");
-  progress.getBoundingClientRect();
-  progress.value = previousProgress = percent;
+  if (previousProgress !== null && previousProgress !== percent) {
+    const progress = $("progress");
+    progress.getBoundingClientRect();
+    progress.value = percent;
+  }
+  previousProgress = percent;
   if ($("#schedule"))
     $("#schedule").onchange = (e) => {
       if (e.target.value && e.target.validity.valid)
@@ -336,11 +317,14 @@ function render() {
       if (!value.trim()) return;
       const scheduled = $("#schedule").value || target,
         priority = $("#priority").value;
+      let added;
       if (
         await update(() => {
-          create(db, value, day, scheduled).priority = priority;
+          added = create(db, value, day, scheduled);
+          added.priority = priority;
         })
       ) {
+        $(`.row[data-id="${added.id}"]`)?.classList.add("added");
         if (scheduled !== target) notice("Added to " + fmt(scheduled));
         if ($("#schedule")) $("#schedule").value = target;
         if ($("#quick")?.value === value) $("#quick").value = "";
@@ -558,9 +542,9 @@ function settings() {
    .join("")}</div>
  <h3>Data and backups</h3>${
    local
-     ? `<div class="actions"><button id="export">Export JSON</button><button id="import">Import JSON</button><input type="file" hidden id="file" accept=".json"><button id="backup">Create backup</button></div>
- <p>Stored in ~/.dayflow/backups</p>${backups.map((name) => `<button class="restore" data-file="${esc(name)}">Restore ${esc(name)}</button>`).join("")}`
-     : '<p>Saved in this browser only. Export a copy before clearing site data or changing devices.</p><button id="export">Export JSON</button>'
+     ? `<div class="actions"><button id="export">Export encrypted</button><button id="import">Import backup</button><input type="file" hidden id="file" accept=".json,.dayflow"><button id="backup">Create backup</button></div>
+ <p>Encrypted backups in ~/.dayflow/backups</p>${backups.map((name) => `<button class="restore" data-file="${esc(name)}">Restore ${esc(name)}</button>`).join("")}`
+     : '<p>Encrypted in this browser only. Export a copy before clearing site data or changing devices.</p><div class="actions"><button id="export">Export encrypted</button><button id="import">Import backup</button><input type="file" hidden id="file" accept=".json,.dayflow"></div>'
  }`;
   article.insertAdjacentHTML(
     "beforeend",
@@ -587,17 +571,8 @@ function settings() {
         update(() => (db.days = days));
       }),
   );
-  $("#export").onclick = () => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(
-      new Blob([JSON.stringify(db)], { type: "application/json" }),
-    );
-    a.download = "dayflow-" + day + ".json";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  };
-  if (!local) return;
-  $("#backup").onclick = () => update(null, "backup");
+  $("#export").onclick = () => transfer();
+  if (local) $("#backup").onclick = () => update(null, "backup");
   const replace = (op, data) =>
     confirm(
       "Replace all current data? A safety backup will be created first.",
@@ -606,10 +581,15 @@ function settings() {
   $("#file").onchange = async (e) => {
     try {
       const f = e.target.files[0];
-      if (f.size > 16777216) throw Error();
-      replace("import", JSON.parse(await f.text()));
+      if (!f) return;
+      e.target.value = "";
+      if (f.size > 24 * 1024 * 1024) throw Error();
+      const record = JSON.parse(await f.text());
+      if (record.format === "DAYFLOW-2") transfer(record);
+      else if (local) replace("import", Vault.validate(record));
+      else alert("Select an encrypted DAYFLOW export. Import legacy JSON in the Python app.");
     } catch {
-      alert("Invalid or oversized JSON file");
+      alert("Invalid or oversized backup file");
     }
   };
   article
@@ -681,7 +661,8 @@ $("#reveal").onclick = () => {
 };
 password.oninput = () => ($("#error").textContent = "");
 
-async function authenticate(value) {
+let vaultMode;
+async function authenticate(value, confirmation) {
   if (local) {
     const response = await fetch("/unlock", {
       method: "POST",
@@ -695,8 +676,30 @@ async function authenticate(value) {
     token = (await response.json()).token;
     return true;
   }
-  // Archived release. Shared sign-in credentials have been retired.
-  return false;
+  if (vaultMode !== "unlock") Vault.newPassphrase(value, confirmation);
+  db = await Vault.unlock(value, vaultMode, emptyWorkspace);
+  if (vaultMode !== "unlock") setGate("unlock");
+  return true;
+}
+
+function setGate(mode) {
+  vaultMode = mode;
+  const setup = mode !== "unlock";
+  $("#setup").hidden = !setup;
+  $("#confirmPassword").disabled = !setup;
+  $("#confirmPassword").required = setup;
+  password.autocomplete = setup ? "new-password" : "current-password";
+  $("#login h1").textContent = !setup ? "Welcome back" :
+    mode === "migrate" ? "Protect your tasks" : "Welcome to DAYFLOW";
+  $("#login p").textContent = !setup ? "Enter your password to open DAYFLOW." :
+    (mode === "migrate" ? "Encrypt your existing tasks in this browser. " :
+      "Create an encrypted workspace in this browser. ") +
+    "Choose a new passphrase of at least 14 characters. It cannot be recovered.";
+  $("#login label").textContent = setup ? "New passphrase" : "Password";
+  password.placeholder = setup ? "Enter new passphrase" : "Enter password";
+  $("#unlock").textContent = setup ? (mode === "migrate" ? "Encrypt existing tasks" : "Create workspace") : "Unlock";
+  password.disabled = false;
+  $("#unlock").disabled = false;
 }
 
 function revoke() {
@@ -712,8 +715,15 @@ function revoke() {
 function lock() {
   if (locking) return;
   locking = true;
+  Vault.lock();
+  db = null;
+  backups = [];
   $(".app").hidden = true;
   modal.close();
+  article.replaceChildren();
+  modal.replaceChildren();
+  $("#search").value = "";
+  $("output").textContent = "";
   revoke();
   location.reload();
 }
@@ -756,6 +766,8 @@ window.addEventListener("pagehide", () => {
   $(".app").hidden = true;
   modal.close();
   password.value = "";
+  $("#confirmPassword").value = "";
+  Vault.lock();
   revoke();
 });
 window.addEventListener("pageshow", (e) => {
@@ -768,22 +780,25 @@ $("#login").onsubmit = async (e) => {
   $("#unlock").disabled = true;
   $("#error").textContent = "";
   try {
-    const attempt = authenticate(password.value);
+    const attempt = authenticate(password.value, $("#confirmPassword").value);
+    $("#confirmPassword").value = "";
     password.value = "";
     mask(false);
     if (!(await attempt)) throw Error("Incorrect password. Try again.");
     day = selected = today();
     month = day.slice(0, 7) + "-01";
-    db = await api("load");
+    if (local) db = await api("load");
     if (rollover(db, day)) db = await api("save", db);
     render();
     lastActivity = lastPing = Date.now();
     checkIdle();
     $("#gate").hidden = true;
     $(".app").hidden = false;
+    revealPage();
     $("#quick")?.focus();
   } catch (error) {
     revoke();
+    Vault.lock();
     db = null;
     $("#error").textContent = error.message;
     password.focus();
@@ -792,6 +807,62 @@ $("#login").onsubmit = async (e) => {
   }
 };
 
-// A fast submit during a reload must never race the deferred login handler.
-password.disabled = false;
-$("#unlock").disabled = false;
+// Never enable the form before the login handler and storage mode are ready.
+if (local) setGate("unlock");
+else Vault.prepare().then(setGate).catch(error => {
+  $("#error").textContent = error.message;
+});
+
+// Portable encrypted exports use a separate passphrase so a backup can be
+// opened in a different browser or a fresh local installation.
+function transfer(record) {
+  const importing = !!record;
+  if (importing && !local && (db.tasks.length || db.events.length || Object.keys(db.notes).length)) {
+    notice("Import into an empty browser workspace, or use the Python app for a protected replacement.");
+    return;
+  }
+  modal.innerHTML = `<form><h2>${importing ? "Import encrypted backup" : "Export encrypted backup"}</h2>
+    <p>${importing ? "Enter the passphrase used for this backup." : "Choose a separate passphrase of at least 14 characters. Keep it safe to restore your tasks."}</p>
+    <label>Backup passphrase<input id="backupPass" type="password" maxlength="256" autocomplete="off" required></label>
+    ${importing ? "" : '<label>Confirm passphrase<input id="backupConfirm" type="password" maxlength="256" autocomplete="off" required></label>'}
+    <p id="transferError" role="alert"></p>
+    <div class="bar"><button type="button" id="cancelTransfer">Cancel</button>
+    <button class="primary" id="submitTransfer">${importing ? "Decrypt" : "Download"}</button></div></form>`;
+  const form = modal.querySelector("form");
+  modal.oncancel = null;
+  const submit = $("#submitTransfer");
+  $("#cancelTransfer").onclick = () => modal.close();
+  modal.addEventListener("close", () => form.reset(), { once: true });
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    submit.disabled = true;
+    try {
+      const value = $("#backupPass").value;
+      if (importing) {
+        const restored = await Vault.unpack(value, record);
+        if (!modal.open || !form.isConnected || locking) return;
+        const prompt = local ? "Replace the workspace? A safety backup will be created first." :
+          "Replace your empty browser workspace and its profile with this backup?";
+        if (!confirm(prompt) || !(await update(null, "import", restored))) return;
+        notice("Encrypted backup imported.");
+      } else {
+        Vault.newPassphrase(value, $("#backupConfirm").value);
+        const encrypted = await Vault.pack(value, db);
+        if (!modal.open || !form.isConnected || locking) return;
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([JSON.stringify(encrypted)], { type: "application/json" }));
+        a.download = "dayflow-" + day + ".dayflow";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      }
+      if (form.isConnected) modal.close();
+    } catch (error) {
+      if (form.isConnected) $("#transferError").textContent = error.message;
+    } finally {
+      form.reset();
+      submit.disabled = false;
+    }
+  };
+  modal.showModal();
+}

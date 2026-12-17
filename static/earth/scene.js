@@ -91,7 +91,11 @@ const STOPS_S = [
   { p: 0.64, v: 0.92 },
   { p: 1, v: 1.12 },
 ];
-const ENTRY_DUR = 1.9,
+// Play the original choreography at half speed. Scroll follows the user
+// a little more closely than the ambient animation.
+const PLAYBACK_RATE = 0.5,
+  SCROLL_RATE = 0.65,
+  ENTRY_DUR = 1.9,
   ENTRY_START_Y = -6.5;
 const Lerp = (a, b, t) => a + (b - a) * t,
   clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -168,12 +172,10 @@ export function createScene(renderer) {
   const torusComposer = new EffectComposer(renderer);
   // Preserve faint variations before gamma correction. 8-bit linear values
   // otherwise form visible concentric bands around the halo.
-  if (
+  const halfFloat =
     renderer.extensions.has("EXT_color_buffer_half_float") &&
-    renderer.extensions.has("OES_texture_half_float_linear")
-  ) {
-    torusComposer.readBuffer.texture.type = THREE.HalfFloatType;
-  }
+    renderer.extensions.has("OES_texture_half_float_linear");
+  if (halfFloat) torusComposer.readBuffer.texture.type = THREE.HalfFloatType;
   torusComposer.renderToScreen = false;
   torusComposer.addPass(new RenderPass(scene, camera));
   torusComposer.addPass(new ShaderPass(GammaCorrectionShader));
@@ -189,15 +191,26 @@ export function createScene(renderer) {
   const bloomComposer = new EffectComposer(renderer);
   bloomComposer.renderToScreen = false;
   bloomComposer.addPass(new RenderPass(scene, camera));
-  bloomComposer.addPass(
-    new UnrealBloomPass(
-      new THREE.Vector2(innerWidth, innerHeight),
-      0.5,
-      0.6,
-      0,
-    ),
+  const particleBloom = new UnrealBloomPass(
+    new THREE.Vector2(innerWidth, innerHeight),
+    0.5,
+    0.6,
+    0,
   );
+  bloomComposer.addPass(particleBloom);
   bloomComposer.addPass(new ShaderPass(GammaCorrectionShader));
+  // Low-precision bloom turns dim particles into flickering squares. Both
+  // ping-pong targets need the same precision. This layer never tests depth.
+  for (const target of [
+    bloomComposer.readBuffer,
+    bloomComposer.writeBuffer,
+    particleBloom.renderTargetBright,
+    ...particleBloom.renderTargetsHorizontal,
+    ...particleBloom.renderTargetsVertical,
+  ]) {
+    target.depthBuffer = false;
+    if (halfFloat) target.texture.type = THREE.HalfFloatType;
+  }
   const finalComposer = new EffectComposer(renderer);
   finalComposer.addPass(new RenderPass(scene, camera));
   const finalPass = new ShaderPass(FinalPass);
@@ -219,7 +232,9 @@ export function createScene(renderer) {
     curY = STOPS_Y[0].v,
     curS = STOPS_S[0].v,
     curP = 0,
-    spinPhase = 0;
+    scrollTurn = 0,
+    entry = 0,
+    time = 0;
   worldGroup.position.set(curX, curY, 0);
   worldGroup.scale.setScalar(curS);
   const glowMesh = new THREE.Mesh(
@@ -435,7 +450,7 @@ export function createScene(renderer) {
       mesh.renderOrder = 2;
       mesh.layers.set(LAYERS.ENTIRE_SCENE);
       cloudGroup.add(mesh);
-      cloudMeshes.push({ mesh, spin: l.s });
+      cloudMeshes.push({ mesh, start: l.ry, spin: l.s });
     }
   }
   function makeMarkers(mesh) {
@@ -644,15 +659,20 @@ export function createScene(renderer) {
 
   const composers = [torusComposer, bloomComposer, finalComposer];
   let previousDpr = 1;
-  function resize() {
+  function resize(renderScale) {
     const w = Math.max(innerWidth, 1),
       h = Math.max(innerHeight, 1);
     // Each pixel also occupies several full-size post-processing targets.
     // Limit only oversized backing buffers, keeping the camera in CSS pixels.
-    const dpr = Math.min(
+    const fullDpr = Math.min(
       window.devicePixelRatio || 1,
       renderer.capabilities.maxTextureSize / Math.max(w, h),
       Math.sqrt(4194304 / (w * h)),
+    );
+    // Avoid reducing already small mobile buffers below roughly 720 × 450.
+    const dpr = Math.min(
+      fullDpr,
+      Math.max(fullDpr * renderScale, Math.sqrt(324000 / (w * h))),
     );
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -662,45 +682,53 @@ export function createScene(renderer) {
       if (dpr !== previousDpr) composer.setPixelRatio(dpr);
       composer.setSize(w, h);
     }
-    res.value.set(w * dpr, h * dpr);
+    renderer.getDrawingBufferSize(res.value);
     previousDpr = dpr;
   }
 
-  function render(now, dt, target, reduced, elapsed) {
-    curP += (target - curP) * (reduced ? 1 : Math.min(1, dt * 4.5));
-    const k = reduced ? 1 : Math.min(1, dt * 3.2),
+  function render(dt, target, reduced, seek) {
+    const step = dt * PLAYBACK_RATE;
+    time += step;
+    entry = reduced ? 1 : Math.min(1, entry + step / ENTRY_DUR);
+
+    // Static redraws keep their position unless explicitly seeking. Exponential
+    // damping keeps the same response on slow and high-refresh displays.
+    const snap = reduced && seek;
+    const follow = snap ? 1 : 1 - Math.exp(-4.5 * SCROLL_RATE * dt);
+    const k = snap ? 1 : 1 - Math.exp(-3.2 * SCROLL_RATE * dt),
       sideScale = clamp(innerWidth / 1200, 0.5, 1);
-    curX = Lerp(curX, sample(STOPS_X, curP) * sideScale, k);
+    curP = Lerp(curP, target, follow);
+    scrollTurn = Lerp(scrollTurn, curP, k);
+    curX = Lerp(curX, sample(STOPS_X, curP), k);
     curY = Lerp(curY, sample(STOPS_Y, curP), k);
     curS = Lerp(curS, sample(STOPS_S, curP), k);
-    const t = clamp(elapsed / ENTRY_DUR, 0, 1),
-      entryY = reduced ? 0 : ENTRY_START_Y * (1 - t) ** 3;
-    worldGroup.position.set(curX, curY + entryY, 0);
+    const entryY = ENTRY_START_Y * (1 - entry) ** 3;
+    worldGroup.position.set(curX * sideScale, curY + entryY, 0);
     worldGroup.scale.setScalar(curS);
-    const animDt = reduced ? 0 : dt;
-    spinPhase += animDt * CONFIG.spin;
     planetGroup.rotation.y =
-      CONFIG.initRotation + spinPhase + curP * Math.PI * 1.6;
-    planetTime.value += animDt / 12;
-    cloudTime.value += animDt / 20;
-    starTime.value += animDt;
-    markerTime.value += animDt;
-    for (const { mesh, spin } of cloudMeshes) mesh.rotation.y += animDt * spin;
+      CONFIG.initRotation + time * CONFIG.spin + scrollTurn * Math.PI * 1.6;
+    planetTime.value = time / 12;
+    cloudTime.value = time / 20;
+    starTime.value = markerTime.value = time;
+    for (const { mesh, start, spin } of cloudMeshes)
+      mesh.rotation.y = start + time * spin;
     glowMesh.quaternion.copy(camera.quaternion);
     motes.position.copy(camera.position);
     controls.update();
 
-    moteTime.value = reduced ? 0 : now * CONFIG.atmoSpeed * 8;
-    finalPass.uniforms.iTime.value = moteTime.value;
+    // The corner shader already amplifies its input. Keep the glow gentler
+    // than the drifting particles, without resetting either on pause.
+    moteTime.value = time * CONFIG.atmoSpeed * 2;
+    finalPass.uniforms.iTime.value = time * CONFIG.atmoSpeed;
     camera.layers.set(LAYERS.TORUS_SCENE);
-    torusComposer.render();
+    torusComposer.render(step);
     camera.layers.set(LAYERS.BLOOM_SCENE);
-    bloomComposer.render();
+    bloomComposer.render(step);
     // ShaderPass swaps targets. Always sample this frame's output, even on odd frames.
     finalPass.uniforms.torusTexture.value = torusComposer.readBuffer.texture;
     finalPass.uniforms.bloomTexture.value = bloomComposer.readBuffer.texture;
     camera.layers.set(LAYERS.ENTIRE_SCENE);
-    finalComposer.render();
+    finalComposer.render(step);
   }
 
   // Release r143's cached GL handles before the context is reinitialised.
